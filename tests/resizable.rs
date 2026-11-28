@@ -88,3 +88,24 @@ fn virtual_memory_moves_elements_when_remapped() -> Result<()> {
     assert!(mem.view().is_none() && mem.is_empty());
     Ok(())
 }
+
+/// C# Memory#93: lowering the reserved capacity of an empty memory threw
+/// (C#) or zero-filled a negative length (C++). Here it just releases room.
+#[test]
+fn lowering_unused_capacity_of_empty_memory() -> Result<()> {
+    fn check(mut mem: impl Resizable<Item = u8>) -> Result<()> {
+        mem.set_capacity(4096)?;
+        mem.set_capacity(1024)?;
+        assert!(mem.capacity() >= 1024 && mem.is_empty());
+        mem.grow_filled(1024, 7)?;
+        assert!(mem.allocated().iter().all(|&byte| byte == 7));
+        mem.clear()?;
+        mem.set_capacity(0)?;
+        assert!(mem.is_empty());
+        Ok(())
+    }
+    check(Global::new())?;
+    check(System::new())?;
+    check(TempFile::new()?)?;
+    check(VirtualMem::new())
+}
