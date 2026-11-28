@@ -87,7 +87,7 @@ pub use {
 };
 
 #[cfg(feature = "async")]
-pub use async_mem::AsyncFileMem;
+pub use async_mem::{AsyncFileMem, AsyncMem};
 
 fn _assertion() {
     fn assert_sync_send<T: Sync + Send>() {}

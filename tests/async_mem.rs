@@ -144,3 +144,80 @@ async fn test_async_file_mem_sequential_operations() {
         assert_eq!(mem.get(i as usize).await.unwrap(), Some(i * 10));
     }
 }
+
+#[tokio::test]
+async fn async_mem_works_with_any_backend() {
+    use platform_mem::{AsyncMem, Global, VirtualMem};
+
+    let heap = AsyncMem::new(Global::<u32>::new());
+    heap.grow_filled(4, 7).await.unwrap();
+    heap.write_slice(1, vec![1, 2]).await.unwrap();
+    assert_eq!(heap.read_slice(0, 4).await.unwrap(), [7, 1, 2, 7]);
+    assert_eq!(heap.with(|mem| mem.iter().sum::<u32>()).await.unwrap(), 17);
+
+    let virt = AsyncMem::new(VirtualMem::<u8>::new());
+    virt.grow_filled(3, 1).await.unwrap();
+    assert_eq!(virt.with(|mem| mem.to_vec()).await.unwrap(), [1, 1, 1]);
+}
+
+#[tokio::test]
+async fn async_mem_reports_out_of_bounds_slices() {
+    use platform_mem::Error;
+
+    let mem = AsyncFileMem::<u64>::temp().unwrap();
+    mem.grow_filled(2, 0).await.unwrap();
+    assert!(matches!(
+        mem.read_slice(1, 2).await,
+        Err(Error::OverGrow { to_grow: 2, available: 1 })
+    ));
+    assert!(matches!(
+        mem.write_slice(3, vec![1]).await,
+        Err(Error::OverGrow { to_grow: 1, available: 0 })
+    ));
+    assert!(mem.read_slice(usize::MAX, 2).await.is_err());
+}
+
+#[tokio::test]
+async fn async_mem_survives_a_panicking_task() {
+    let mem = AsyncFileMem::<u64>::temp().unwrap();
+    mem.grow_filled(2, 5).await.unwrap();
+    // Shrinking more than the length panics on the I/O thread.
+    assert!(mem.shrink(3).await.is_err());
+    assert!(mem.with(|_| panic!("custom task panics")).await.is_err());
+    // The thread keeps serving, and the memory is intact.
+    assert_eq!(mem.read_slice(0, 2).await.unwrap(), [5, 5]);
+}
+
+#[tokio::test]
+async fn async_mem_rejects_operations_after_shutdown() {
+    let mut mem = AsyncFileMem::<u64>::temp().unwrap();
+    mem.shutdown().await.unwrap();
+    assert!(mem.len().await.is_err());
+    // A second shutdown is a no-op.
+    mem.shutdown().await.unwrap();
+    assert!(format!("{mem:?}").contains("active: false"));
+}
+
+#[tokio::test]
+async fn spawn_io_thread_is_reusable() {
+    use platform_mem::{
+        Global, RawMem,
+        async_mem::{Task, spawn_io_thread},
+    };
+    use std::sync::mpsc;
+
+    let (tasks, receiver) = mpsc::channel::<Task<Global<u8>>>();
+    let (done_sender, done) = tokio::sync::oneshot::channel();
+    let thread = spawn_io_thread(Global::new(), receiver, done_sender).unwrap();
+    let (reply, len) = tokio::sync::oneshot::channel();
+    tasks
+        .send(Box::new(move |mem| {
+            mem.grow_filled(2, 0).unwrap();
+            reply.send(mem.len()).unwrap();
+        }))
+        .unwrap();
+    assert_eq!(len.await.unwrap(), 2);
+    drop(tasks);
+    done.await.unwrap();
+    thread.join().unwrap();
+}
