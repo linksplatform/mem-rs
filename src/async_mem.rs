@@ -1,288 +1,161 @@
-//! Asynchronous memory operations for file-backed storage.
+//! Asynchronous access to any memory through a dedicated I/O thread.
 //!
-//! This module provides async access to memory-mapped file storage by using a
-//! dedicated I/O thread with a producer-consumer command queue. The mmap is owned
-//! by the I/O thread, so page faults never block async task threads.
+//! [`AsyncMem`] moves a [`RawMem`] backend to its own thread and runs
+//! [`Task`]s on it, one at a time. For a memory-mapped file
+//! ([`AsyncFileMem`]), page faults therefore never block async task threads.
+//!
+//! Requires the `async` feature.
 //!
 //! # Architecture
 //!
 //! ```text
 //! ┌──────────────┐     commands      ┌──────────────────┐
 //! │  async tasks  │ ───────────────► │  I/O thread       │
-//! │  (tokio)      │ ◄─────────────── │  (owns FileMapped)│
+//! │  (any runtime)│ ◄─────────────── │  (owns the memory)│
 //! └──────────────┘     responses     └──────────────────┘
 //! ```
 //!
-//! Other threads submit operations (grow, shrink, get, set, etc.) through a
-//! channel and await responses via oneshot channels, without being blocked
-//! by mmap page faults.
+//! Every operation, including [`AsyncMem::with`] for custom ones, sends a
+//! [`Task`] through a channel and awaits its result through a oneshot
+//! channel. The building blocks, [`spawn_io_thread`] and [`Task`], are
+//! public, so other designs (several memories per thread, other channels)
+//! can reuse them.
 //!
 //! # Example
 //!
-//! ```ignore
-//! use platform_mem::AsyncFileMem;
+//! ```
+//! use platform_mem::{AsyncFileMem, AsyncMem, Global, RawMem};
 //!
-//! async fn example() -> Result<(), platform_mem::Error> {
-//!     let mut mem = AsyncFileMem::<u64>::from_path("data.bin").await?;
+//! # tokio::runtime::Builder::new_current_thread().build()?.block_on(async {
+//! let mut file = AsyncFileMem::<u64>::temp()?;
+//! file.grow_filled(1000, 0).await?;
+//! file.set(0, 42).await?;
+//! assert_eq!(file.get(0).await?, Some(42));
+//! file.sync().await?;
+//! // Any operation of the backend, here `FileMapped::stored_len`.
+//! assert!(file.with(|mem| mem.stored_len()).await? >= 1000);
+//! file.shutdown().await?;
 //!
-//!     // Async grow with zero initialization
-//!     mem.grow_zeroed(1000).await?;
-//!
-//!     // Read/write operations (dispatched to I/O thread)
-//!     mem.set(0, 42).await?;
-//!     let val = mem.get(0).await?;
-//!     assert_eq!(val, Some(42));
-//!
-//!     Ok(())
-//! }
+//! // Any other backend works the same way.
+//! let heap = AsyncMem::new(Global::<u8>::new());
+//! heap.grow_filled(3, 1).await?;
+//! assert_eq!(heap.with(|mem| mem.iter().sum::<u8>()).await?, 3);
+//! # Ok::<_, platform_mem::Error>(())
+//! # })?;
+//! # Ok::<_, Box<dyn std::error::Error>>(())
 //! ```
 
-use std::{fmt, fs::File, io, marker::PhantomData, path::Path, sync::mpsc, thread};
+use {
+    crate::{
+        Error, RawMem,
+        file_mapped::{FileMapped, Flusher},
+        map::{DefaultMapper, Mapper},
+    },
+    std::{
+        fmt,
+        fs::File,
+        io,
+        panic::{self, AssertUnwindSafe},
+        path::Path,
+        sync::mpsc,
+        thread,
+    },
+    tokio::sync::oneshot,
+};
 
-use crate::{Error, RawMem, file_mapped::FileMapped};
+/// An operation that the I/O thread runs on the memory it owns.
+pub type Task<M> = Box<dyn FnOnce(&mut M) + Send>;
 
-/// A command sent to the I/O thread.
-enum Command<T: Copy + Send + 'static> {
-    /// Get the number of allocated elements.
-    Len(tokio::sync::oneshot::Sender<usize>),
-
-    /// Get a value at an index.
-    Get(usize, tokio::sync::oneshot::Sender<Option<T>>),
-
-    /// Set a value at an index. Returns true if index was valid.
-    Set(usize, T, tokio::sync::oneshot::Sender<bool>),
-
-    /// Read a range of values as a Vec.
-    ReadSlice(usize, usize, tokio::sync::oneshot::Sender<Result<Vec<T>, Error>>),
-
-    /// Write values starting at an offset.
-    WriteSlice(usize, Vec<T>, tokio::sync::oneshot::Sender<Result<(), Error>>),
-
-    /// Grow with fill value (grow_filled).
-    GrowFilled(usize, T, tokio::sync::oneshot::Sender<Result<(), Error>>),
-
-    /// Grow with zeros (grow_zeroed).
-    GrowZeroed(usize, tokio::sync::oneshot::Sender<Result<(), Error>>),
-
-    /// Grow assuming file data is already initialized (grow_assumed).
-    GrowAssumed(usize, tokio::sync::oneshot::Sender<Result<(), Error>>),
-
-    /// Shrink by count elements.
-    Shrink(usize, tokio::sync::oneshot::Sender<Result<(), Error>>),
-
-    /// Shutdown the I/O thread.
-    Shutdown(tokio::sync::oneshot::Sender<()>),
-}
-
-/// Asynchronous file-backed memory storage using a dedicated I/O thread.
+/// Moves `mem` to a new thread that runs the tasks received from `tasks`
+/// until every sender is dropped, then drops `mem` (which syncs files) and
+/// signals `done`.
 ///
-/// This type wraps `FileMapped<T>` and runs all mmap operations on a single
-/// dedicated thread. Async callers submit commands through a channel and
-/// receive results without being blocked by page faults.
-///
-/// No additional memory buffers are allocated — the mmap is the sole data store.
-pub struct AsyncFileMem<T: Copy + Send + 'static> {
-    /// Channel to send commands to the I/O thread.
-    tx: Option<mpsc::Sender<Command<T>>>,
-    /// Handle to the I/O thread (joined on drop).
-    thread: Option<thread::JoinHandle<()>>,
-    /// Marker for the element type.
-    _marker: PhantomData<T>,
-}
-
-/// Start the I/O thread that owns the FileMapped and processes commands.
-fn spawn_io_thread<T: Copy + Clone + Send + 'static>(
-    mut mem: FileMapped<T>,
-    rx: mpsc::Receiver<Command<T>>,
-) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        while let Ok(cmd) = rx.recv() {
-            match cmd {
-                Command::Len(reply) => {
-                    let _ = reply.send(mem.allocated().len());
-                }
-                Command::Get(index, reply) => {
-                    let val = mem.allocated().get(index).copied();
-                    let _ = reply.send(val);
-                }
-                Command::Set(index, value, reply) => {
-                    let slice = mem.allocated_mut();
-                    let ok = if index < slice.len() {
-                        slice[index] = value;
-                        true
-                    } else {
-                        false
-                    };
-                    let _ = reply.send(ok);
-                }
-                Command::ReadSlice(offset, count, reply) => {
-                    let slice = mem.allocated();
-                    let result = if offset.saturating_add(count) <= slice.len() {
-                        Ok(slice[offset..offset + count].to_vec())
-                    } else {
-                        Err(Error::CapacityOverflow)
-                    };
-                    let _ = reply.send(result);
-                }
-                Command::WriteSlice(offset, values, reply) => {
-                    let slice = mem.allocated_mut();
-                    let result = if offset.saturating_add(values.len()) <= slice.len() {
-                        slice[offset..offset + values.len()].copy_from_slice(&values);
-                        Ok(())
-                    } else {
-                        Err(Error::CapacityOverflow)
-                    };
-                    let _ = reply.send(result);
-                }
-                Command::GrowFilled(count, value, reply) => {
-                    let result = mem.grow_filled(count, value).map(|_| ());
-                    let _ = reply.send(result);
-                }
-                Command::GrowZeroed(count, reply) => {
-                    let result = unsafe { mem.grow_zeroed(count).map(|_| ()) };
-                    let _ = reply.send(result);
-                }
-                Command::GrowAssumed(count, reply) => {
-                    let result = unsafe { mem.grow_assumed(count).map(|_| ()) };
-                    let _ = reply.send(result);
-                }
-                Command::Shrink(count, reply) => {
-                    let result = mem.shrink(count);
-                    let _ = reply.send(result);
-                }
-                Command::Shutdown(reply) => {
-                    // FileMapped syncs on drop
-                    drop(mem);
-                    let _ = reply.send(());
-                    return;
-                }
+/// A panicking task is caught, so its caller sees a closed reply channel
+/// and the thread keeps serving the next tasks.
+pub fn spawn_io_thread<M: Send + 'static>(
+    mut mem: M,
+    tasks: mpsc::Receiver<Task<M>>,
+    done: oneshot::Sender<()>,
+) -> io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new().name("platform-mem-io".into()).spawn(move || {
+        log::debug!("the I/O thread started");
+        while let Ok(task) = tasks.recv() {
+            if panic::catch_unwind(AssertUnwindSafe(|| task(&mut mem))).is_err() {
+                log::error!("a task of the I/O thread panicked");
             }
         }
-        // Channel closed without Shutdown — just drop FileMapped (syncs on drop)
+        drop(mem);
+        log::debug!("the I/O thread stopped");
+        let _ = done.send(());
     })
 }
 
-impl<T: Copy + Clone + Send + 'static> AsyncFileMem<T> {
-    /// Creates a new async file memory from a file path.
+/// The error [`AsyncMem`] returns when its I/O thread is gone (shut down or
+/// a task panicked): [`BrokenPipe`](io::ErrorKind::BrokenPipe) with
+/// `what` as the message.
+pub fn broken_pipe(what: &str) -> Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, what).into()
+}
+
+/// Asynchronous access to the memory `M`, owned by a dedicated I/O thread.
+///
+/// See the [module documentation](self) for an example.
+pub struct AsyncMem<M: Send + 'static> {
+    tasks: Option<mpsc::Sender<Task<M>>>,
+    done: Option<oneshot::Receiver<()>>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+/// Asynchronous file-backed memory: a [`FileMapped`] on its own I/O thread,
+/// mapped by `M`.
+pub type AsyncFileMem<T, M = DefaultMapper> = AsyncMem<FileMapped<T, M>>;
+
+impl<M: Send + 'static> AsyncMem<M> {
+    /// Moves `mem` to a new I/O thread.
     ///
-    /// The file is opened (or created) and memory-mapped. A dedicated I/O
-    /// thread is spawned to handle all mmap operations.
-    pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Self, Error> {
-        let mem = FileMapped::<T>::from_path(path)?;
-        Ok(Self::from_file_mapped(mem))
+    /// # Panics
+    /// Panics if the thread cannot be spawned, like `thread::spawn`; see
+    /// [`try_new`](Self::try_new).
+    pub fn new(mem: M) -> Self {
+        Self::try_new(mem).expect("failed to spawn the I/O thread")
     }
 
-    /// Creates a new async file memory backed by a temporary file.
-    pub fn temp() -> Result<Self, Error> {
-        let file = tempfile::tempfile()?;
-        let mem = FileMapped::<T>::new(file)?;
-        Ok(Self::from_file_mapped(mem))
+    /// Moves `mem` to a new I/O thread.
+    pub fn try_new(mem: M) -> io::Result<Self> {
+        let (tasks, receiver) = mpsc::channel();
+        let (done_sender, done) = oneshot::channel();
+        let thread = spawn_io_thread(mem, receiver, done_sender)?;
+        Ok(Self { tasks: Some(tasks), done: Some(done), thread: Some(thread) })
     }
 
-    /// Creates an AsyncFileMem from an existing File.
-    pub fn from_file(file: File) -> Result<Self, Error> {
-        let mem = FileMapped::<T>::new(file)?;
-        Ok(Self::from_file_mapped(mem))
-    }
-
-    /// Internal: wrap a FileMapped in an async handle with a dedicated I/O thread.
-    fn from_file_mapped(mem: FileMapped<T>) -> Self {
-        let (tx, rx) = mpsc::channel();
-        let thread = spawn_io_thread(mem, rx);
-
-        Self { tx: Some(tx), thread: Some(thread), _marker: PhantomData }
-    }
-
-    /// Helper to send a command and await the response.
-    async fn send_command<R: Send + 'static>(
+    /// Runs `f` on the I/O thread with the memory and returns its result:
+    /// the primitive every other operation is built on.
+    ///
+    /// # Errors
+    /// A broken pipe error if the memory was [shut down](Self::shutdown) or
+    /// `f` panicked.
+    pub async fn with<R: Send + 'static>(
         &self,
-        make_cmd: impl FnOnce(tokio::sync::oneshot::Sender<R>) -> Command<T>,
+        f: impl FnOnce(&mut M) -> R + Send + 'static,
     ) -> Result<R, Error> {
-        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
-        let cmd = make_cmd(reply_tx);
-
-        self.tx.as_ref().expect("AsyncFileMem already shut down").send(cmd).map_err(|_| {
-            io::Error::new(io::ErrorKind::BrokenPipe, "I/O thread terminated unexpectedly")
-        })?;
-
-        reply_rx.await.map_err(|_| {
-            Error::from(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "I/O thread dropped reply channel",
-            ))
-        })
+        let (reply, result) = oneshot::channel();
+        let task: Task<M> = Box::new(move |mem| {
+            let _ = reply.send(f(mem));
+        });
+        let tasks =
+            self.tasks.as_ref().ok_or_else(|| broken_pipe("the I/O thread is shut down"))?;
+        tasks.send(task).map_err(|_| broken_pipe("the I/O thread terminated unexpectedly"))?;
+        result.await.map_err(|_| broken_pipe("the I/O thread dropped the reply"))
     }
 
-    /// Returns the number of elements currently allocated.
-    pub async fn len(&self) -> Result<usize, Error> {
-        self.send_command(Command::Len).await
-    }
-
-    /// Returns true if no elements are allocated.
-    pub async fn is_empty(&self) -> Result<bool, Error> {
-        Ok(self.len().await? == 0)
-    }
-
-    /// Gets the value at the given index.
-    pub async fn get(&self, index: usize) -> Result<Option<T>, Error> {
-        self.send_command(|tx| Command::Get(index, tx)).await
-    }
-
-    /// Sets the value at the given index. Returns true if the index was valid.
-    pub async fn set(&self, index: usize, value: T) -> Result<bool, Error> {
-        self.send_command(|tx| Command::Set(index, value, tx)).await
-    }
-
-    /// Reads a range of values as a Vec.
-    pub async fn read_slice(&self, offset: usize, count: usize) -> Result<Vec<T>, Error> {
-        self.send_command(|tx| Command::ReadSlice(offset, count, tx)).await?
-    }
-
-    /// Writes values starting at the given offset.
-    pub async fn write_slice(&self, offset: usize, values: Vec<T>) -> Result<(), Error> {
-        self.send_command(|tx| Command::WriteSlice(offset, values, tx)).await?
-    }
-
-    /// Grows the memory by `count` elements, filling the uninitialized tail with
-    /// the given value and preserving existing file data.
-    pub async fn grow_filled(&self, count: usize, value: T) -> Result<(), Error> {
-        self.send_command(|tx| Command::GrowFilled(count, value, tx)).await?
-    }
-
-    /// Grows the memory by `count` elements, zeroing the uninitialized tail and
-    /// preserving existing file data.
+    /// Stops the I/O thread after the pending tasks and waits until the
+    /// memory is dropped (and files are synced). Later operations fail.
     ///
-    /// # Safety
-    ///
-    /// The type `T` must be valid when all bytes are zero.
-    pub async unsafe fn grow_zeroed(&self, count: usize) -> Result<(), Error> {
-        self.send_command(|tx| Command::GrowZeroed(count, tx)).await?
-    }
-
-    /// Grows the memory by `count` elements, assuming the file data is
-    /// already initialized.
-    ///
-    /// # Safety
-    ///
-    /// The underlying file must contain valid initialized data for `count` elements.
-    pub async unsafe fn grow_assumed(&self, count: usize) -> Result<(), Error> {
-        self.send_command(|tx| Command::GrowAssumed(count, tx)).await?
-    }
-
-    /// Shrinks the memory by `count` elements.
-    pub async fn shrink(&self, count: usize) -> Result<(), Error> {
-        self.send_command(|tx| Command::Shrink(count, tx)).await?
-    }
-
-    /// Gracefully shuts down the I/O thread, syncing data to disk.
-    ///
-    /// This is called automatically on drop, but can be called explicitly
-    /// to await completion.
+    /// Dropping the `AsyncMem` does the same, but blocks the current thread.
     pub async fn shutdown(&mut self) -> Result<(), Error> {
-        if let Some(tx) = self.tx.take() {
-            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
-            let _ = tx.send(Command::Shutdown(reply_tx));
-            let _ = reply_rx.await;
+        drop(self.tasks.take());
+        if let Some(done) = self.done.take() {
+            let _ = done.await;
         }
         if let Some(thread) = self.thread.take() {
             thread.join().map_err(|_| io::Error::other("I/O thread panicked"))?;
@@ -291,20 +164,160 @@ impl<T: Copy + Clone + Send + 'static> AsyncFileMem<T> {
     }
 }
 
-impl<T: Copy + Send + 'static> Drop for AsyncFileMem<T> {
+impl<T: Send + 'static, M: Mapper> AsyncFileMem<T, M> {
+    /// Opens (or creates) the file at `path`; see [`FileMapped::from_path`].
+    pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Self, Error> {
+        Ok(Self::try_new(FileMapped::from_path_with_mapper(path)?)?)
+    }
+
+    /// Opens (or creates) the file at `path` and adopts its stored elements;
+    /// see [`FileMapped::open`].
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, Error>
+    where
+        T: bytemuck::AnyBitPattern,
+    {
+        Ok(Self::try_new(FileMapped::open_with_mapper(path)?)?)
+    }
+
+    /// Uses a new temporary file.
+    pub fn temp() -> Result<Self, Error> {
+        Self::from_file(tempfile::tempfile()?)
+    }
+
+    /// Uses an opened file; see [`FileMapped::new`].
+    pub fn from_file(file: File) -> Result<Self, Error> {
+        Ok(Self::try_new(FileMapped::with_mapper(file)?)?)
+    }
+
+    /// Flushes the mapped elements and syncs the file to disk on the I/O
+    /// thread; see [`FileMapped::sync`].
+    pub async fn sync(&self) -> Result<(), Error> {
+        Ok(self.with(|mem| mem.sync()).await??)
+    }
+
+    /// Writes the modified elements to the file on the I/O thread; see
+    /// [`FileMapped::flush`].
+    pub async fn flush(&self) -> Result<(), Error> {
+        Ok(self.with(|mem| mem.flush()).await??)
+    }
+
+    /// A [`Flusher`] that flushes the file from any thread without waiting
+    /// for the I/O thread's queue.
+    pub async fn flusher(&self) -> Result<Flusher<M::View>, Error> {
+        self.with(|mem| mem.flusher()).await
+    }
+}
+
+impl<M, T> AsyncMem<M>
+where
+    M: RawMem<Item = T> + Send + 'static,
+    T: Copy + Send + 'static,
+{
+    /// Number of initialized elements.
+    pub async fn len(&self) -> Result<usize, Error> {
+        self.with(|mem| mem.len()).await
+    }
+
+    /// Whether there are no initialized elements.
+    pub async fn is_empty(&self) -> Result<bool, Error> {
+        self.with(|mem| mem.is_empty()).await
+    }
+
+    /// The element at `index`, or `None` if it is out of bounds.
+    pub async fn get(&self, index: usize) -> Result<Option<T>, Error> {
+        self.with(move |mem| mem.allocated().get(index).copied()).await
+    }
+
+    /// Replaces the element at `index`. Returns `false` if it is out of
+    /// bounds.
+    pub async fn set(&self, index: usize, value: T) -> Result<bool, Error> {
+        self.with(move |mem| mem.allocated_mut().get_mut(index).map(|slot| *slot = value).is_some())
+            .await
+    }
+
+    /// Copies `count` elements starting at `offset`.
+    ///
+    /// # Errors
+    /// [`OverGrow`](Error::OverGrow) if the range is out of bounds.
+    pub async fn read_slice(&self, offset: usize, count: usize) -> Result<Vec<T>, Error> {
+        self.with(move |mem| {
+            let all = mem.allocated();
+            offset
+                .checked_add(count)
+                .and_then(|end| all.get(offset..end))
+                .map(<[T]>::to_vec)
+                .ok_or_else(|| Error::OverGrow {
+                    to_grow: count,
+                    available: all.len().saturating_sub(offset),
+                })
+        })
+        .await?
+    }
+
+    /// Overwrites elements starting at `offset` with `values`.
+    ///
+    /// # Errors
+    /// [`OverGrow`](Error::OverGrow) if the range is out of bounds.
+    pub async fn write_slice(&self, offset: usize, values: Vec<T>) -> Result<(), Error> {
+        self.with(move |mem| {
+            let all = mem.allocated_mut();
+            let available = all.len().saturating_sub(offset);
+            offset
+                .checked_add(values.len())
+                .and_then(|end| all.get_mut(offset..end))
+                .map(|slots| slots.copy_from_slice(&values))
+                .ok_or(Error::OverGrow { to_grow: values.len(), available })
+        })
+        .await?
+    }
+
+    /// See [`RawMem::grow_filled`].
+    pub async fn grow_filled(&self, count: usize, value: T) -> Result<(), Error> {
+        self.with(move |mem| mem.grow_filled(count, value).map(drop)).await?
+    }
+
+    /// See [`RawMem::grow_zeroed`].
+    ///
+    /// # Safety
+    /// `T` must be valid when all bytes are zero.
+    pub async unsafe fn grow_zeroed(&self, count: usize) -> Result<(), Error> {
+        // SAFETY: guaranteed by the caller.
+        self.with(move |mem| unsafe { mem.grow_zeroed(count) }.map(drop)).await?
+    }
+
+    /// See [`RawMem::grow_assumed`].
+    ///
+    /// # Safety
+    /// The memory must already hold `count` valid elements after the
+    /// initialized ones.
+    pub async unsafe fn grow_assumed(&self, count: usize) -> Result<(), Error> {
+        // SAFETY: guaranteed by the caller.
+        self.with(move |mem| unsafe { mem.grow_assumed(count) }.map(drop)).await?
+    }
+
+    /// See [`RawMem::shrink`].
+    ///
+    /// # Errors
+    /// Besides the errors of the backend, a broken pipe error if `count`
+    /// exceeds the length, which panics on the I/O thread.
+    pub async fn shrink(&self, count: usize) -> Result<(), Error> {
+        self.with(move |mem| mem.shrink(count)).await?
+    }
+}
+
+impl<M: Send + 'static> Drop for AsyncMem<M> {
     fn drop(&mut self) {
-        // Drop the sender to close the channel. The I/O thread's recv loop
-        // will return Err and exit, running FileMapped's Drop (which syncs).
-        drop(self.tx.take());
-        // Wait for the I/O thread to finish (ensures sync completes).
+        // Closing the channel stops the thread, which drops (and syncs) the
+        // memory; joining waits for that.
+        drop(self.tasks.take());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
 
-impl<T: Copy + Send + 'static> fmt::Debug for AsyncFileMem<T> {
+impl<M: Send + 'static> fmt::Debug for AsyncMem<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AsyncFileMem").field("active", &self.tx.is_some()).finish()
+        f.debug_struct("AsyncMem").field("active", &self.tasks.is_some()).finish()
     }
 }

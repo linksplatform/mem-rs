@@ -160,7 +160,18 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets --all-features
+        run: |
+          cargo clippy --all-targets --all-features
+          cargo clippy --all-targets --no-default-features
+          cargo clippy --all-targets --no-default-features --features mmap-rs,async
+
+      - name: Check documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --all-features --no-deps
+          cargo doc --no-default-features --no-deps
+          cargo doc --no-default-features --features mmap-rs --no-deps
 
       - name: Check file size limit
         run: rust-script scripts/check-file-size.rs
@@ -196,11 +207,24 @@ jobs:
       - name: Run tests
         run: cargo test --all-features --verbose
 
-      - name: Run tests without optional features
+      - name: Run tests without optional features (native mapper)
         run: cargo test --no-default-features --verbose
+
+      - name: Run tests with only the mmap-rs mapper
+        run: cargo test --no-default-features --features mmap-rs,async --verbose
 
       - name: Run doc tests
         run: cargo test --doc --verbose
+
+      - name: Check doublets example uses local platform-mem
+        shell: bash
+        run: |
+          tree=$(cargo tree --manifest-path examples/doublets_persistence/Cargo.toml -i platform-mem --depth 0)
+          echo "$tree"
+          if ! grep -qE '^platform-mem v[^ ]+ \(' <<< "$tree"; then
+            echo "::error::examples/doublets_persistence resolves platform-mem from crates.io, so its [patch] is unused. Bump the doublets version there to one that depends on this platform-mem version."
+            exit 1
+          fi
 
       - name: Verify doublets store persistence
         run: cargo run --manifest-path examples/doublets_persistence/Cargo.toml
@@ -342,7 +366,7 @@ jobs:
         env:
           BUMP_TYPE: ${{ github.event.inputs.bump_type }}
           DESCRIPTION: ${{ github.event.inputs.description }}
-        run: rust-script scripts/version-and-commit.rs --bump-type "${{ github.event.inputs.bump_type }}" --description "${{ github.event.inputs.description }}"
+        run: rust-script scripts/version-and-commit.rs --bump-type "$BUMP_TYPE" --description "$DESCRIPTION"
 
       - name: Build release
         if: steps.version.outputs.version_committed == 'true' || steps.version.outputs.already_released == 'true'
@@ -415,7 +439,7 @@ jobs:
         env:
           BUMP_TYPE: ${{ github.event.inputs.bump_type }}
           DESCRIPTION: ${{ github.event.inputs.description }}
-        run: rust-script scripts/create-changelog-fragment.rs --bump-type "${{ github.event.inputs.bump_type }}" --description "${{ github.event.inputs.description }}"
+        run: rust-script scripts/create-changelog-fragment.rs --bump-type "$BUMP_TYPE" --description "$DESCRIPTION"
 
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8

@@ -1,7 +1,7 @@
 # Persistent doublets store
 
 This reproduces [issue #36](https://github.com/linksplatform/mem-rs/issues/36)
-using doublets 0.5.0 and the local platform-mem implementation. It creates two
+using doublets 0.21.0 and the local platform-mem implementation. It creates two
 links, closes and reopens the store, verifies their contents, appends a link,
 and verifies a second reopen. The temporary store is removed on exit.
 

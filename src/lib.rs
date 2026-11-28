@@ -2,18 +2,60 @@
 //!
 //! `platform-mem` provides a unified [`RawMem`] trait that abstracts over
 //! different memory storage strategies: heap allocators, memory-mapped files,
-//! and temporary files. Code written against [`RawMem`] works with any backend.
+//! anonymous virtual memory and fixed buffers. Code written against
+//! [`RawMem`] works with any backend, and every backend dereferences to a
+//! slice, so it is indexed and iterated like a `Vec`.
 //!
 //! # Backends
 //!
-//! | Type | Storage | Use case |
-//! |------|---------|----------|
-//! | [`Global<T>`] | Rust global allocator | General-purpose in-memory storage |
-//! | [`System<T>`] | System allocator | When you need the OS allocator specifically |
-//! | [`Alloc<T, A>`] | Any [`Allocator`](allocator_api2::alloc::Allocator) | Custom allocator strategies |
-//! | [`FileMapped<T>`] | Memory-mapped file | Persistent storage, large datasets |
-//! | [`TempFile<T>`] | Temporary mmap file | Anonymous storage cleaned on drop |
-//! | [`AsyncFileMem<T>`](async_mem::AsyncFileMem) | Async mmap via I/O thread | Non-blocking file-backed storage (requires `async` feature) |
+//! | Type | Storage | C# `Platform.Memory` counterpart |
+//! |------|---------|----------------------------------|
+//! | [`Global<T>`] | Rust global allocator | `HeapResizableDirectMemory` |
+//! | [`System<T>`] | System allocator | `HeapResizableDirectMemory` |
+//! | [`Alloc<T, A>`] | Any [`Allocator`](allocator_api2::alloc::Allocator) | — |
+//! | [`FileMapped<T, M>`] | Memory-mapped file | `FileMappedResizableDirectMemory` |
+//! | [`TempFile<T, M>`] | Memory-mapped temporary file | `TemporaryFileMappedResizableDirectMemory` |
+//! | [`VirtualMem<T, M>`] | Anonymous virtual memory pages | `VirtualResizableDirectMemory` (Memory#11) |
+//! | [`ArrayMem<T, S>`] | Fixed slots: [`InlineMem`], [`SliceMem`], [`VirtualArray`], boxed | `ArrayMemory`, non-resizable memory (Memory#48) |
+//! | [`FileArray<T>`] | File accessed with positional reads and writes | `FileArrayMemory` |
+//! | [`Segmented<M, F>`] | Many memories, e.g. files on several drives | `DistributedDirectMemory` (Memory#21) |
+//! | [`Shared<M>`] | Any memory shared between threads | — |
+//! | `AsyncMem<M>` | Any memory on a dedicated I/O thread | — (requires the `async` feature) |
+//!
+//! The memory-mapped backends take a [`Mapper`] `M` that chooses the mmap
+//! library: `map::Memmap2` (the default), `map::MmapRs` or the
+//! dependency-free [`map::Native`]; see [`map`].
+//!
+//! Growable backends implement [`Resizable`] (C# `IResizableDirectMemory`):
+//! [`capacity`](Resizable::capacity) is the reserved capacity and
+//! [`len`](RawMem::len) the used one.
+//!
+//! # Access styles
+//!
+//! - Safe slices: `&mem[..]`, `mem[i]`, `mem.iter()`, `for x in &mut mem`,
+//!   [`allocated`](RawMem::allocated) and every slice method.
+//! - Raw pointers: `mem.as_ptr()`, `mem.as_mut_ptr()`, or
+//!   [`RawPlace::as_non_null`] through `place()`, which stay valid until the
+//!   memory grows, shrinks or is dropped.
+//! - Bytes of plain data: [`bytemuck::cast_slice`] on any slice.
+//! - Dynamic dispatch: [`ErasedMem`].
+//! - Threads: [`Shared`] (a reader-writer lock), and [`Flusher`] to flush
+//!   a mapped file from another thread while it is used.
+//! - Async: `AsyncMem` with the `async` feature, on any async runtime.
+//!
+//! # Building blocks
+//!
+//! Every backend is assembled from public parts, so a custom backend or a
+//! workaround reuses them instead of copying code: [`RawPlace`] (the
+//! pointer, length and capacity with their invariants), [`utils`] (filling
+//! and truncating slots), [`capacity`] (page size and rounding),
+//! [`uninit`] (`MaybeUninit` slice helpers), [`Slots`] (storage of an
+//! [`ArrayMem`]), [`Mapper`] and [`View`] (memory maps),
+//! [`virtual_mem::map_anonymous`], [`MappedFile`],
+//! the positional I/O of [`file_array`] ([`file_array::read_at`],
+//! [`file_array::write_at`], [`file_array::read_exact_at`],
+//! [`file_array::write_all_at`]),
+//! [`impl_slice_access!`] and the remap primitives of [`FileMapped`].
 //!
 //! # Quick start
 //!
@@ -49,8 +91,19 @@
 //!
 //! # Features
 //!
-//! - **`async`** — enables [`AsyncFileMem`] for non-blocking
-//!   file-backed memory via a dedicated I/O thread (requires tokio).
+//! - **`memmap2`** (default) — the `map::Memmap2` mapper and the default
+//!   one.
+//! - **`mmap-rs`** — the `map::MmapRs` mapper, the default one without
+//!   `memmap2`. With neither, [`map::Native`] maps memory.
+//! - **`async`** — enables `AsyncMem` and `AsyncFileMem`, which run a
+//!   memory on a dedicated I/O thread (uses only tokio's runtime-independent
+//!   channels).
+//!
+//! # Logging
+//!
+//! Opening, syncing, closing and remapping files, reallocations, the I/O
+//! thread lifetime and recovered failures are reported through the [`log`]
+//! crate; enable a logger such as `env_logger` to see them.
 
 // special lint
 #![cfg_attr(not(test), forbid(clippy::unwrap_used))]
@@ -58,40 +111,85 @@
 #![deny(unused_must_use)]
 #![warn(missing_docs, missing_debug_implementations)]
 
+mod access;
 mod alloc;
-mod file_mapped;
+pub mod array_mem;
+pub mod capacity;
+pub mod file_array;
+pub mod file_mapped;
+pub mod map;
 /// Core trait definitions, error types, and `MaybeUninit` helpers.
 pub mod raw_mem;
-mod raw_place;
-mod utils;
+pub mod raw_place;
+pub mod resizable;
+pub mod segmented;
+pub mod shared;
+pub mod utils;
+pub mod virtual_mem;
 
-/// Async memory module providing [`AsyncFileMem`].
-///
-/// Requires the `async` feature flag.
 #[cfg(feature = "async")]
 pub mod async_mem;
 
-pub(crate) use raw_place::RawPlace;
+/// Compiles and runs the README examples as doctests.
+#[cfg(all(doctest, feature = "async"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
 pub use {
     alloc::Alloc,
-    file_mapped::FileMapped,
-    raw_mem::{ErasedMem, Error, RawMem, Result},
+    array_mem::{ArrayMem, InlineMem, SliceMem, Slots},
+    file_array::FileArray,
+    file_mapped::{FileMapped, Flusher, MappedFile, ViewGuard},
+    map::{DefaultMapper, Mapper, View},
+    raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
+    raw_place::RawPlace,
+    resizable::Resizable,
+    segmented::{SegmentFactory, Segmented},
+    shared::{Shared, WeakShared},
+    virtual_mem::{VirtualArray, VirtualMem, VirtualSlots},
 };
 
 #[cfg(feature = "async")]
-pub use async_mem::AsyncFileMem;
+pub use async_mem::{AsyncFileMem, AsyncMem};
 
 fn _assertion() {
     fn assert_sync_send<T: Sync + Send>() {}
 
     assert_sync_send::<FileMapped<()>>();
+    assert_sync_send::<FileMapped<(), map::Native>>();
+    assert_sync_send::<TempFile<()>>();
+    assert_sync_send::<Flusher<map::NativeView>>();
     assert_sync_send::<Alloc<(), allocator_api2::alloc::Global>>();
+    assert_sync_send::<Global<()>>();
+    assert_sync_send::<System<()>>();
+    assert_sync_send::<VirtualMem<()>>();
+    assert_sync_send::<VirtualMem<(), map::Native>>();
+    assert_sync_send::<VirtualArray<()>>();
+    assert_sync_send::<InlineMem<(), 1>>();
+    assert_sync_send::<FileArray<()>>();
+    assert_sync_send::<Segmented<Global<()>, fn(usize) -> Result<Global<()>>>>();
+    assert_sync_send::<Shared<FileMapped<()>>>();
+    assert_sync_send::<WeakShared<Global<()>>>();
+    #[cfg(feature = "async")]
+    assert_sync_send::<AsyncFileMem<(), map::Native>>();
 }
 
+/// Defines a newtype memory that forwards [`RawMem`] and [`Resizable`] to
+/// the memory it wraps. Each item reads
+/// `Name<T, Extra: Bound = Default, ...>(Inner) { inherent items }`, where
+/// the inherent items belong to `Name<T>` with the defaults.
 macro_rules! delegate_memory {
-    ($($(#[$attr:meta])* $me:ident<$param:ident>($inner:ty) { $($body:tt)* } )*) => {$(
+    ($(
+        $(#[$attr:meta])*
+        $me:ident<$param:ident $(, $extra:ident: $bound:path = $default:ty)*>($inner:ty) {
+            $($body:tt)*
+        }
+    )*) => {$(
         $(#[$attr])*
-        pub struct $me<$param>($inner);
+        pub struct $me<$param $(, $extra: $bound = $default)*>(
+            /// The backend this type delegates to.
+            pub $inner,
+        );
 
         impl<$param> $me<$param> {
             $($body)*
@@ -103,7 +201,7 @@ macro_rules! delegate_memory {
                 fmt::{self, Formatter},
             };
 
-            impl<$param> RawMem for $me<$param> {
+            impl<$param $(, $extra: $bound)*> RawMem for $me<$param $(, $extra)*> {
                 type Item = $param;
 
                 fn allocated(&self) -> &[Self::Item] {
@@ -122,8 +220,12 @@ macro_rules! delegate_memory {
                     self.0.grow(addition, fill)
                 }}
 
-                fn shrink(&mut self, cap: usize) -> Result<()> {
-                    self.0.shrink(cap)
+                unsafe fn grow_zeroed(&mut self, addition: usize) -> Result<&mut [Self::Item]> {
+                    unsafe { self.0.grow_zeroed(addition) }
+                }
+
+                fn shrink(&mut self, count: usize) -> Result<()> {
+                    self.0.shrink(count)
                 }
 
                 fn size_hint(&self) -> Option<usize> {
@@ -131,7 +233,17 @@ macro_rules! delegate_memory {
                 }
             }
 
-            impl<T> fmt::Debug for $me<$param> {
+            impl<$param $(, $extra: $bound)*> Resizable for $me<$param $(, $extra)*> {
+                fn capacity(&self) -> usize {
+                    self.0.capacity()
+                }
+
+                fn set_capacity(&mut self, capacity: usize) -> Result<()> {
+                    self.0.set_capacity(capacity)
+                }
+            }
+
+            impl<$param $(, $extra: $bound)*> fmt::Debug for $me<$param $(, $extra)*> {
                 fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
                     f.debug_tuple(stringify!($me)).field(&self.0).finish()
                 }
@@ -176,21 +288,82 @@ delegate_memory! {
     /// Temporary file-backed memory-mapped storage.
     ///
     /// Data is stored in an anonymous temporary file that is automatically
-    /// cleaned up when the `TempFile` is dropped.
-    TempFile<T>(FileMapped<T>) {
+    /// cleaned up when the `TempFile` is dropped. `M` chooses the
+    /// [`Mapper`] backend.
+    TempFile<T, M: Mapper = DefaultMapper>(FileMapped<T, M>) {
         /// Creates a new temporary file-backed memory.
         pub fn new() -> io::Result<Self> {
-            Self::from_temp(tempfile::tempfile())
+            Self::with_mapper()
         }
 
         /// Creates a new temporary file-backed memory in the specified directory.
         pub fn new_in<P: AsRef<Path>>(path: P) -> io::Result<Self> {
-            Self::from_temp(tempfile::tempfile_in(path))
+            Self::with_mapper_in(path)
         }
+    }
+}
 
-        fn from_temp(file: io::Result<File>) -> io::Result<Self> {
-            file.and_then(FileMapped::new).map(Self)
-        }
+impl<T, M: Mapper> TempFile<T, M> {
+    /// Creates a new temporary file-backed memory mapped by `M`.
+    pub fn with_mapper() -> io::Result<Self> {
+        Self::from_temp(tempfile::tempfile())
+    }
+
+    /// Creates a new temporary file-backed memory mapped by `M` in the
+    /// specified directory.
+    pub fn with_mapper_in<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        Self::from_temp(tempfile::tempfile_in(path))
+    }
+
+    /// Wraps an already created temporary file.
+    pub fn from_temp(file: io::Result<File>) -> io::Result<Self> {
+        file.and_then(FileMapped::with_mapper).map(Self)
+    }
+
+    /// See [`FileMapped::sync`].
+    pub fn sync(&self) -> io::Result<()> {
+        self.0.sync()
+    }
+
+    /// See [`FileMapped::flush`].
+    pub fn flush(&self) -> io::Result<()> {
+        self.0.flush()
+    }
+
+    /// See [`FileMapped::flush_async`].
+    pub fn flush_async(&self) -> io::Result<()> {
+        self.0.flush_async()
+    }
+
+    /// See [`FileMapped::flush_range`].
+    pub fn flush_range<R: std::ops::RangeBounds<usize>>(&self, range: R) -> io::Result<()> {
+        self.0.flush_range(range)
+    }
+
+    /// See [`FileMapped::flusher`].
+    pub fn flusher(&self) -> Flusher<M::View> {
+        self.0.flusher()
+    }
+
+    /// The memory-mapped file behind the temporary file, for the rest of the
+    /// [`FileMapped`] API.
+    pub const fn as_file_mapped(&self) -> &FileMapped<T, M> {
+        &self.0
+    }
+
+    /// The memory-mapped file behind the temporary file, for writing.
+    pub const fn as_file_mapped_mut(&mut self) -> &mut FileMapped<T, M> {
+        &mut self.0
+    }
+
+    /// The memory-mapped file behind the temporary file.
+    pub fn into_file_mapped(self) -> FileMapped<T, M> {
+        self.0
+    }
+
+    /// See [`FileMapped::close`].
+    pub fn close(self) -> io::Result<()> {
+        self.0.close()
     }
 }
 

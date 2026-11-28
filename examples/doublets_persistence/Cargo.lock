@@ -34,9 +34,9 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "doublets"
-version = "0.5.0"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "677be8ee593349204e8e7cbc2398d4b98fb95fd1386f3a7eaf286860a5788c8f"
+checksum = "c5351057b0c379efcac9e4ca8ecd89b41827e7f82ef9a34e0f6f41ec6e425104"
 dependencies = [
  "cfg-if",
  "leak_slice",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "platform-mem"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "allocator-api2",
  "memmap2",

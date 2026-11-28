@@ -1,0 +1,88 @@
+//! The public building blocks of `FileMapped`: stored data, explicit sync and
+//! close, and manual remapping.
+
+use {
+    platform_mem::{FileMapped, RawMem, Result, TempFile},
+    std::{
+        fs,
+        io::{Read, Seek, SeekFrom, Write},
+    },
+};
+
+fn read_u64s(file: &mut fs::File, count: usize) -> std::io::Result<Vec<u64>> {
+    let mut bytes = vec![0; count * 8];
+    file.seek(SeekFrom::Start(0))?;
+    file.read_exact(&mut bytes)?;
+    Ok(bytes.chunks_exact(8).map(|chunk| u64::from_ne_bytes(chunk.try_into().unwrap())).collect())
+}
+
+#[test]
+fn stored_elements_are_adopted_on_growth() -> Result<()> {
+    let mut file = tempfile::tempfile()?;
+    file.write_all(&[1_u64, 2, 3].map(u64::to_ne_bytes).concat())?;
+
+    let mut mem = FileMapped::<u64>::new(file)?;
+    assert_eq!(mem.stored_len(), 3);
+    assert!(mem.view().is_none());
+    assert_eq!(mem.grow_filled(5, 9)?, [1, 2, 3, 9, 9]);
+    assert_eq!(mem.stored_len(), 5);
+    mem.shrink(4)?;
+    assert_eq!(mem.stored_len(), 1);
+    Ok(())
+}
+
+#[test]
+fn sync_and_close_persist_elements() -> Result<()> {
+    let file = tempfile::tempfile()?;
+    let mut observer = file.try_clone()?;
+    let mut mem = FileMapped::<u64>::new(file)?;
+    mem.grow_from_slice(&[4, 5, 6])?;
+    mem.sync()?;
+    assert_eq!(read_u64s(&mut observer, 3)?, [4, 5, 6]);
+
+    mem[1] = 50;
+    mem.close()?;
+    assert_eq!(read_u64s(&mut observer, 3)?, [4, 50, 6]);
+    Ok(())
+}
+
+#[test]
+fn temp_file_can_be_synced_and_closed() -> Result<()> {
+    let mut mem = TempFile::<u8>::new()?;
+    mem.grow_filled(3, 1)?;
+    mem.sync()?;
+    assert_eq!(mem.0.mapped_bytes(), 3);
+    Ok(mem.close()?)
+}
+
+#[test]
+fn remap_reserves_room_for_growth() -> Result<()> {
+    let mut mem = FileMapped::<u64>::new(tempfile::tempfile()?)?;
+    mem.grow_filled(2, 1)?;
+    mem.remap(8192, 8192)?;
+    assert_eq!(mem.place().capacity(), 1024);
+    assert_eq!(mem.allocated(), [1, 1]);
+
+    let view = mem.place().as_non_null();
+    mem.grow_filled(1000, 2)?;
+    // The reserved view is reused, so elements do not move.
+    assert_eq!(mem.place().as_non_null(), view);
+    assert_eq!(mem.mapped_bytes(), 8192);
+    assert_eq!(mem[1001], 2);
+    Ok(())
+}
+
+#[test]
+#[should_panic(expected = "the view must cover every initialized element")]
+fn remap_refuses_to_cut_initialized_elements() {
+    let mut mem = FileMapped::<u64>::new(tempfile::tempfile().unwrap()).unwrap();
+    mem.grow_filled(2, 1).unwrap();
+    let _ = mem.remap(8, 8);
+}
+
+#[test]
+#[should_panic(expected = "cannot map 16 bytes of a 8 byte file")]
+fn remap_refuses_to_map_past_the_file() {
+    let mut mem = FileMapped::<u64>::new(tempfile::tempfile().unwrap()).unwrap();
+    let _ = mem.remap(8, 16);
+}

@@ -80,7 +80,7 @@ mod alloc_tests {
     }
 
     #[test]
-    #[should_panic(expected = "Tried to shrink to a larger capacity")]
+    #[should_panic(expected = "Tried to shrink 10 elements, but only 5 are initialized")]
     fn shrink_beyond_capacity_panics() {
         let mut alloc: Alloc<u64, GlobalAlloc> = Alloc::new(GlobalAlloc);
         alloc.grow_filled(5, 42).unwrap();
@@ -342,6 +342,7 @@ mod raw_mem_tests {
         assert_eq!(mem.allocated(), &[0u64; 10]);
     }
 
+    #[allow(deprecated)] // the compatibility alias is still tested
     #[test]
     fn grow_zeroed_exact() {
         let mut mem = Global::<u64>::new();
@@ -366,6 +367,7 @@ mod raw_mem_tests {
         assert_eq!(mem.allocated(), &[1, 2, 3, 4, 5]);
     }
 
+    #[allow(deprecated)] // the compatibility alias is still tested
     #[test]
     fn grow_with_exact() {
         let mut mem = Global::<u64>::new();
@@ -381,6 +383,7 @@ mod raw_mem_tests {
         assert_eq!(mem.allocated().len(), 6);
     }
 
+    #[allow(deprecated)] // the compatibility alias is still tested
     #[test]
     fn grow_filled_exact() {
         let mut mem = Global::<u64>::new();
