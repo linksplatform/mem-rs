@@ -31,8 +31,9 @@
 //! file.grow_filled(1000, 0).await?;
 //! file.set(0, 42).await?;
 //! assert_eq!(file.get(0).await?, Some(42));
-//! // Any operation of the backend, here `FileMapped::sync`.
-//! file.with(|mem| mem.sync()).await??;
+//! file.sync().await?;
+//! // Any operation of the backend, here `FileMapped::stored_len`.
+//! assert!(file.with(|mem| mem.stored_len()).await? >= 1000);
 //! file.shutdown().await?;
 //!
 //! // Any other backend works the same way.
@@ -45,7 +46,11 @@
 //! ```
 
 use {
-    crate::{Error, RawMem, file_mapped::FileMapped},
+    crate::{
+        Error, RawMem,
+        file_mapped::{FileMapped, Flusher},
+        map::{DefaultMapper, Mapper},
+    },
     std::{
         fmt,
         fs::File,
@@ -101,8 +106,9 @@ pub struct AsyncMem<M: Send + 'static> {
     thread: Option<thread::JoinHandle<()>>,
 }
 
-/// Asynchronous file-backed memory: a [`FileMapped`] on its own I/O thread.
-pub type AsyncFileMem<T> = AsyncMem<FileMapped<T>>;
+/// Asynchronous file-backed memory: a [`FileMapped`] on its own I/O thread,
+/// mapped by `M`.
+pub type AsyncFileMem<T, M = DefaultMapper> = AsyncMem<FileMapped<T, M>>;
 
 impl<M: Send + 'static> AsyncMem<M> {
     /// Moves `mem` to a new I/O thread.
@@ -158,10 +164,19 @@ impl<M: Send + 'static> AsyncMem<M> {
     }
 }
 
-impl<T: Send + 'static> AsyncFileMem<T> {
+impl<T: Send + 'static, M: Mapper> AsyncFileMem<T, M> {
     /// Opens (or creates) the file at `path`; see [`FileMapped::from_path`].
     pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Self, Error> {
-        Ok(Self::try_new(FileMapped::from_path(path)?)?)
+        Ok(Self::try_new(FileMapped::from_path_with_mapper(path)?)?)
+    }
+
+    /// Opens (or creates) the file at `path` and adopts its stored elements;
+    /// see [`FileMapped::open`].
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, Error>
+    where
+        T: bytemuck::AnyBitPattern,
+    {
+        Ok(Self::try_new(FileMapped::open_with_mapper(path)?)?)
     }
 
     /// Uses a new temporary file.
@@ -171,7 +186,25 @@ impl<T: Send + 'static> AsyncFileMem<T> {
 
     /// Uses an opened file; see [`FileMapped::new`].
     pub fn from_file(file: File) -> Result<Self, Error> {
-        Ok(Self::try_new(FileMapped::new(file)?)?)
+        Ok(Self::try_new(FileMapped::with_mapper(file)?)?)
+    }
+
+    /// Flushes the mapped elements and syncs the file to disk on the I/O
+    /// thread; see [`FileMapped::sync`].
+    pub async fn sync(&self) -> Result<(), Error> {
+        Ok(self.with(|mem| mem.sync()).await??)
+    }
+
+    /// Writes the modified elements to the file on the I/O thread; see
+    /// [`FileMapped::flush`].
+    pub async fn flush(&self) -> Result<(), Error> {
+        Ok(self.with(|mem| mem.flush()).await??)
+    }
+
+    /// A [`Flusher`] that flushes the file from any thread without waiting
+    /// for the I/O thread's queue.
+    pub async fn flusher(&self) -> Result<Flusher<M::View>, Error> {
+        self.with(|mem| mem.flusher()).await
     }
 }
 

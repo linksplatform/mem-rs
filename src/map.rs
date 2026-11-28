@@ -266,17 +266,19 @@ unsafe impl View for mmap_rs::MmapMut {
     }
 
     fn flush_range(&self, offset: usize, len: usize) -> io::Result<()> {
+        // `mmap-rs` passes the range to `msync`, which needs a page start.
+        let range = page_range(offset, len, self.size())?;
         if len == 0 {
             return Ok(());
         }
-        // `mmap-rs` passes the range to `msync`, which needs a page start.
-        self.flush(page_range(offset, len, self.size())?).map_err(MmapRs::io_error)
+        self.flush(range).map_err(MmapRs::io_error)
     }
 
     fn flush_range_async(&self, offset: usize, len: usize) -> io::Result<()> {
+        let range = page_range(offset, len, self.size())?;
         if len == 0 {
             return Ok(());
         }
-        self.flush_async(page_range(offset, len, self.size())?).map_err(MmapRs::io_error)
+        self.flush_async(range).map_err(MmapRs::io_error)
     }
 }

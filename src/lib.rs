@@ -13,13 +13,18 @@
 //! | [`Global<T>`] | Rust global allocator | `HeapResizableDirectMemory` |
 //! | [`System<T>`] | System allocator | `HeapResizableDirectMemory` |
 //! | [`Alloc<T, A>`] | Any [`Allocator`](allocator_api2::alloc::Allocator) | — |
-//! | [`FileMapped<T>`] | Memory-mapped file | `FileMappedResizableDirectMemory` |
-//! | [`TempFile<T>`] | Memory-mapped temporary file | `TemporaryFileMappedResizableDirectMemory` |
-//! | [`VirtualMem<T>`] | Anonymous virtual memory pages | `VirtualResizableDirectMemory` (Memory#11) |
+//! | [`FileMapped<T, M>`] | Memory-mapped file | `FileMappedResizableDirectMemory` |
+//! | [`TempFile<T, M>`] | Memory-mapped temporary file | `TemporaryFileMappedResizableDirectMemory` |
+//! | [`VirtualMem<T, M>`] | Anonymous virtual memory pages | `VirtualResizableDirectMemory` (Memory#11) |
 //! | [`ArrayMem<T, S>`] | Fixed slots: [`InlineMem`], [`SliceMem`], [`VirtualArray`], boxed | `ArrayMemory`, non-resizable memory (Memory#48) |
 //! | [`FileArray<T>`] | File accessed with positional reads and writes | `FileArrayMemory` |
 //! | [`Segmented<M, F>`] | Many memories, e.g. files on several drives | `DistributedDirectMemory` (Memory#21) |
+//! | [`Shared<M>`] | Any memory shared between threads | — |
 //! | `AsyncMem<M>` | Any memory on a dedicated I/O thread | — (requires the `async` feature) |
+//!
+//! The memory-mapped backends take a [`Mapper`] `M` that chooses the mmap
+//! library: `map::Memmap2` (the default), `map::MmapRs` or the
+//! dependency-free [`map::Native`]; see [`map`].
 //!
 //! Growable backends implement [`Resizable`] (C# `IResizableDirectMemory`):
 //! [`capacity`](Resizable::capacity) is the reserved capacity and
@@ -34,7 +39,9 @@
 //!   memory grows, shrinks or is dropped.
 //! - Bytes of plain data: [`bytemuck::cast_slice`] on any slice.
 //! - Dynamic dispatch: [`ErasedMem`].
-//! - Async: `AsyncMem` with the `async` feature.
+//! - Threads: [`Shared`] (a reader-writer lock), and [`Flusher`] to flush
+//!   a mapped file from another thread while it is used.
+//! - Async: `AsyncMem` with the `async` feature, on any async runtime.
 //!
 //! # Building blocks
 //!
@@ -43,7 +50,8 @@
 //! pointer, length and capacity with their invariants), [`utils`] (filling
 //! and truncating slots), [`capacity`] (page size and rounding),
 //! [`uninit`] (`MaybeUninit` slice helpers), [`Slots`] (storage of an
-//! [`ArrayMem`]), [`virtual_mem::map_anonymous`],
+//! [`ArrayMem`]), [`Mapper`] and [`View`] (memory maps),
+//! [`virtual_mem::map_anonymous`], [`MappedFile`],
 //! the positional I/O of [`file_array`] ([`file_array::read_at`],
 //! [`file_array::write_at`], [`file_array::read_exact_at`],
 //! [`file_array::write_all_at`]),
@@ -83,8 +91,13 @@
 //!
 //! # Features
 //!
+//! - **`memmap2`** (default) — the `map::Memmap2` mapper and the default
+//!   one.
+//! - **`mmap-rs`** — the `map::MmapRs` mapper, the default one without
+//!   `memmap2`. With neither, [`map::Native`] maps memory.
 //! - **`async`** — enables `AsyncMem` and `AsyncFileMem`, which run a
-//!   memory on a dedicated I/O thread (requires tokio).
+//!   memory on a dedicated I/O thread (uses only tokio's runtime-independent
+//!   channels).
 //!
 //! # Logging
 //!
@@ -110,6 +123,7 @@ pub mod raw_mem;
 pub mod raw_place;
 pub mod resizable;
 pub mod segmented;
+pub mod shared;
 pub mod utils;
 pub mod virtual_mem;
 
@@ -125,12 +139,13 @@ pub use {
     alloc::Alloc,
     array_mem::{ArrayMem, InlineMem, SliceMem, Slots},
     file_array::FileArray,
-    file_mapped::{FileMapped, Flusher, MappedFile},
+    file_mapped::{FileMapped, Flusher, MappedFile, ViewGuard},
     map::{DefaultMapper, Mapper, View},
     raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
     raw_place::RawPlace,
     resizable::Resizable,
     segmented::{SegmentFactory, Segmented},
+    shared::{Shared, WeakShared},
     virtual_mem::{VirtualArray, VirtualMem, VirtualSlots},
 };
 
@@ -153,6 +168,10 @@ fn _assertion() {
     assert_sync_send::<InlineMem<(), 1>>();
     assert_sync_send::<FileArray<()>>();
     assert_sync_send::<Segmented<Global<()>, fn(usize) -> Result<Global<()>>>>();
+    assert_sync_send::<Shared<FileMapped<()>>>();
+    assert_sync_send::<WeakShared<Global<()>>>();
+    #[cfg(feature = "async")]
+    assert_sync_send::<AsyncFileMem<(), map::Native>>();
 }
 
 /// Defines a newtype memory that forwards [`RawMem`] and [`Resizable`] to
@@ -306,9 +325,40 @@ impl<T, M: Mapper> TempFile<T, M> {
         self.0.sync()
     }
 
+    /// See [`FileMapped::flush`].
+    pub fn flush(&self) -> io::Result<()> {
+        self.0.flush()
+    }
+
+    /// See [`FileMapped::flush_async`].
+    pub fn flush_async(&self) -> io::Result<()> {
+        self.0.flush_async()
+    }
+
+    /// See [`FileMapped::flush_range`].
+    pub fn flush_range<R: std::ops::RangeBounds<usize>>(&self, range: R) -> io::Result<()> {
+        self.0.flush_range(range)
+    }
+
     /// See [`FileMapped::flusher`].
     pub fn flusher(&self) -> Flusher<M::View> {
         self.0.flusher()
+    }
+
+    /// The memory-mapped file behind the temporary file, for the rest of the
+    /// [`FileMapped`] API.
+    pub const fn as_file_mapped(&self) -> &FileMapped<T, M> {
+        &self.0
+    }
+
+    /// The memory-mapped file behind the temporary file, for writing.
+    pub const fn as_file_mapped_mut(&mut self) -> &mut FileMapped<T, M> {
+        &mut self.0
+    }
+
+    /// The memory-mapped file behind the temporary file.
+    pub fn into_file_mapped(self) -> FileMapped<T, M> {
+        self.0
     }
 
     /// See [`FileMapped::close`].

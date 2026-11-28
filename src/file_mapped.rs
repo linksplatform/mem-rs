@@ -42,9 +42,19 @@ impl<V: View> MappedFile<V> {
         &self.file
     }
 
-    /// Locks the current view. A view poisoned by a panic is still
-    /// returned, because replacing a view cannot leave it half-done.
-    pub fn view(&self) -> MutexGuard<'_, Option<V>> {
+    /// Locks the current view for reading. A view poisoned by a panic is
+    /// still returned, because replacing a view cannot leave it half-done.
+    pub fn view(&self) -> ViewGuard<'_, V> {
+        // SAFETY: the guard only gives shared access to the view.
+        ViewGuard { guard: unsafe { self.view_mut() } }
+    }
+
+    /// Locks the current view for replacing it or writing through it.
+    ///
+    /// # Safety
+    /// Nothing else may use the mapped memory meanwhile, such as the
+    /// [`FileMapped`] that owns this file: it keeps pointers into the view.
+    pub unsafe fn view_mut(&self) -> MutexGuard<'_, Option<V>> {
         self.view.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -78,6 +88,26 @@ impl<V: View> MappedFile<V> {
         self.file.sync_all()?;
         log::trace!("synced {:?}", self.file);
         Ok(())
+    }
+}
+
+/// Shared access to the locked view of a [`MappedFile`]; flushing through it
+/// is fine, replacing the view is not.
+pub struct ViewGuard<'a, V> {
+    guard: MutexGuard<'a, Option<V>>,
+}
+
+impl<V> std::ops::Deref for ViewGuard<'_, V> {
+    type Target = Option<V>;
+
+    fn deref(&self) -> &Option<V> {
+        &self.guard
+    }
+}
+
+impl<V: fmt::Debug> fmt::Debug for ViewGuard<'_, V> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.guard, f)
     }
 }
 
@@ -295,8 +325,10 @@ impl<T, M: Mapper> FileMapped<T, M> {
         &self.mapped.file
     }
 
-    /// The file and view shared with the [`Flusher`]s.
-    pub fn mapped(&self) -> &Arc<MappedFile<M::View>> {
+    /// The file and view shared with the [`Flusher`]s. It is not handed
+    /// out as an `Arc`, which would outlive this borrow and see the elements
+    /// change.
+    pub fn mapped(&self) -> &MappedFile<M::View> {
         &self.mapped
     }
 
@@ -310,8 +342,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
         &self.buf
     }
 
-    /// The current view of the file, if anything is mapped.
-    pub fn view(&self) -> MutexGuard<'_, Option<M::View>> {
+    /// The current view of the file, if anything is mapped, for reading or
+    /// flushing.
+    pub fn view(&self) -> ViewGuard<'_, M::View> {
         self.mapped.view()
     }
 
@@ -362,7 +395,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
         let result = self.sync();
         // Nothing is left to sync when `self` is dropped.
         self.buf.forget();
-        *self.mapped.view() = None;
+        // SAFETY: the elements are forgotten, so nothing uses the view.
+        *unsafe { self.mapped.view_mut() } = None;
         log::debug!("closed {:?}", self.mapped.file);
         result
     }
@@ -410,7 +444,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
         // file anywhere in it.
         self.dirty_bytes = self.dirty_bytes.max(bytes as u64);
         let ptr = {
-            let mut guard = self.mapped.view();
+            // SAFETY: `&mut self` excludes every other user of the view.
+            let mut guard = unsafe { self.mapped.view_mut() };
             // The old view is unmapped only now, after its replacement exists.
             *guard = view;
             crate::virtual_mem::view_ptr::<T, _>(guard.as_mut())
@@ -496,7 +531,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
         // elements, and the file keeps at least this many bytes whether the
         // resize below succeeds or not.
         let restore_len = self.mapped_bytes().min(map_len);
-        *self.mapped.view() = None;
+        // SAFETY: `&mut self` excludes other users, and the elements are not
+        // touched until a view is adopted or they are forgotten below.
+        *unsafe { self.mapped.view_mut() } = None;
         let result = self.mapped.file.set_len(file_len).and_then(|()| {
             self.resized(file_len);
             self.map(map_len)
