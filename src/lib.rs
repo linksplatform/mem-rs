@@ -62,6 +62,7 @@ mod access;
 mod alloc;
 pub mod array_mem;
 pub mod capacity;
+pub mod file_array;
 mod file_mapped;
 /// Core trait definitions, error types, and `MaybeUninit` helpers.
 pub mod raw_mem;
@@ -79,6 +80,7 @@ pub mod async_mem;
 pub use {
     alloc::Alloc,
     array_mem::{ArrayMem, InlineMem, SliceMem, Slots},
+    file_array::FileArray,
     file_mapped::FileMapped,
     raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
     raw_place::RawPlace,
