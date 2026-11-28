@@ -42,6 +42,7 @@ impl RawMem for GuardedMem {
     }
 }
 
+#[allow(deprecated)] // the compatibility alias is still tested
 #[test]
 fn grow_zeroed_exact_keeps_the_initialized_prefix_and_guard() -> Result<()> {
     let mut mem = GuardedMem { data: [MaybeUninit::new(42); 9], len: 0 };

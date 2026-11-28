@@ -58,6 +58,7 @@
 #![deny(unused_must_use)]
 #![warn(missing_docs, missing_debug_implementations)]
 
+mod access;
 mod alloc;
 mod file_mapped;
 /// Core trait definitions, error types, and `MaybeUninit` helpers.
@@ -74,7 +75,7 @@ pub mod async_mem;
 pub use {
     alloc::Alloc,
     file_mapped::FileMapped,
-    raw_mem::{ErasedMem, Error, RawMem, Result},
+    raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
     raw_place::RawPlace,
 };
 
@@ -122,8 +123,8 @@ macro_rules! delegate_memory {
                     self.0.grow(addition, fill)
                 }}
 
-                fn shrink(&mut self, cap: usize) -> Result<()> {
-                    self.0.shrink(cap)
+                fn shrink(&mut self, count: usize) -> Result<()> {
+                    self.0.shrink(count)
                 }
 
                 fn size_hint(&self) -> Option<usize> {

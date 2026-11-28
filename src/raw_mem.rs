@@ -97,12 +97,96 @@ pub trait RawMem {
         fill: impl FnOnce(usize, (&mut [Self::Item], &mut [MaybeUninit<Self::Item>])),
     ) -> Result<&mut [Self::Item]>;
 
-    /// Removes the last `cap` elements, dropping them.
-    fn shrink(&mut self, cap: usize) -> Result<()>;
+    /// Removes the last `count` elements, dropping them.
+    ///
+    /// # Panics
+    /// Panics if `count` is larger than [`len`](Self::len).
+    fn shrink(&mut self, count: usize) -> Result<()>;
 
     /// Returns an optional hint about the total capacity, if known.
     fn size_hint(&self) -> Option<usize> {
         None
+    }
+
+    /// Number of initialized elements.
+    fn len(&self) -> usize {
+        self.allocated().len()
+    }
+
+    /// Whether there are no initialized elements.
+    fn is_empty(&self) -> bool {
+        self.allocated().is_empty()
+    }
+
+    /// Drops the elements after the first `len`, like `Vec::truncate`.
+    /// Does nothing if there are not more than `len` elements.
+    fn truncate(&mut self, len: usize) -> Result<()> {
+        let current = self.len();
+        if len < current { self.shrink(current - len) } else { Ok(()) }
+    }
+
+    /// Drops every element.
+    fn clear(&mut self) -> Result<()> {
+        self.shrink(self.len())
+    }
+
+    /// Grows with clones of `value` or truncates to exactly `len` elements,
+    /// like `Vec::resize`, and returns all of them.
+    ///
+    /// ```
+    /// use platform_mem::{Global, RawMem};
+    ///
+    /// let mut mem = Global::new();
+    /// assert_eq!(mem.resize(3, 7)?, [7, 7, 7]);
+    /// assert_eq!(mem.resize(1, 0)?, [7]);
+    /// # Ok::<_, platform_mem::Error>(())
+    /// ```
+    fn resize(&mut self, len: usize, value: Self::Item) -> Result<&mut [Self::Item]>
+    where
+        Self::Item: Clone,
+    {
+        let current = self.len();
+        if len > current {
+            self.grow_filled(len - current, value)?;
+        } else {
+            self.truncate(len)?;
+        }
+        Ok(self.allocated_mut())
+    }
+
+    /// Grows with values returned by `f` or truncates to exactly `len`
+    /// elements, like `Vec::resize_with`, and returns all of them.
+    fn resize_with(
+        &mut self,
+        len: usize,
+        f: impl FnMut() -> Self::Item,
+    ) -> Result<&mut [Self::Item]> {
+        let current = self.len();
+        if len > current {
+            self.grow_with(len - current, f)?;
+        } else {
+            self.truncate(len)?;
+        }
+        Ok(self.allocated_mut())
+    }
+
+    /// Safe [`grow_zeroed`](Self::grow_zeroed) for types that are valid when
+    /// zeroed, such as integers, floats and arrays or `#[repr(C)]` structures
+    /// of them.
+    ///
+    /// ```
+    /// use platform_mem::{Global, RawMem};
+    ///
+    /// let mut mem = Global::<[u16; 2]>::new();
+    /// assert_eq!(mem.grow_zeroable(2)?, [[0, 0]; 2]);
+    /// # Ok::<_, platform_mem::Error>(())
+    /// ```
+    fn grow_zeroable(&mut self, count: usize) -> Result<&mut [Self::Item]>
+    where
+        Self::Item: bytemuck::Zeroable,
+    {
+        // SAFETY: `Zeroable` types are valid when zeroed.
+        unsafe { self.grow_zeroed(count) }
     }
 
     /// [`grow`] which assumes that the memory is already initialized
@@ -182,10 +266,12 @@ pub trait RawMem {
         }
     }
 
-    /// Equivalent to [`grow_zeroed`](Self::grow_zeroed), preserving initialized elements.
+    /// Same as [`grow_zeroed`](Self::grow_zeroed), which also preserves
+    /// initialized elements.
     ///
     /// # Safety
     /// [`Item`](Self::Item) must satisfy the [initialization invariant](MaybeUninit#initialization-invariant) for zeroed memory.
+    #[deprecated(since = "0.5.0", note = "use `grow_zeroed`, which is identical")]
     unsafe fn grow_zeroed_exact(&mut self, cap: usize) -> Result<&mut [Self::Item]> {
         unsafe { self.grow_zeroed(cap) }
     }
@@ -204,18 +290,18 @@ pub trait RawMem {
         }
     }
 
+    /// Same as [`grow_with`](Self::grow_with), which also preserves
+    /// initialized elements.
+    ///
     /// # Safety
-    /// The caller must ensure that `addition` accounts for already-initialized elements in the underlying buffer.
+    /// Always safe; kept `unsafe` for compatibility.
+    #[deprecated(since = "0.5.0", note = "use `grow_with`, which is identical and safe")]
     unsafe fn grow_with_exact(
         &mut self,
         addition: usize,
         f: impl FnMut() -> Self::Item,
     ) -> Result<&mut [Self::Item]> {
-        unsafe {
-            self.grow(addition, |inited, (_, uninit)| {
-                uninit::fill_with(&mut uninit[inited..], f);
-            })
-        }
+        self.grow_with(addition, f)
     }
 
     /// Grows by `cap` elements, initializing the uninitialized tail from `value`.
@@ -231,8 +317,12 @@ pub trait RawMem {
         }
     }
 
+    /// Same as [`grow_filled`](Self::grow_filled), which also preserves
+    /// initialized elements.
+    ///
     /// # Safety
-    /// The caller must ensure that `cap` accounts for already-initialized elements in the underlying buffer.
+    /// Always safe; kept `unsafe` for compatibility.
+    #[deprecated(since = "0.5.0", note = "use `grow_filled`, which is identical and safe")]
     unsafe fn grow_filled_exact(
         &mut self,
         cap: usize,
@@ -241,11 +331,7 @@ pub trait RawMem {
     where
         Self::Item: Clone,
     {
-        unsafe {
-            self.grow(cap, |inited, (_, uninit)| {
-                uninit::fill(&mut uninit[inited..], value);
-            })
-        }
+        self.grow_filled(cap, value)
     }
 
     /// Grows by cloning a sub-range of the currently allocated data.
@@ -293,12 +379,14 @@ where
 
 /// A wrapper that allows calling a `FnOnce` through the `FillFn` interface.
 /// Used to pass `FnOnce` closures to erased trait objects that expect `FillFn`.
-struct CallOnce<F> {
+#[derive(Debug)]
+pub struct CallOnce<F> {
     inner: Option<F>,
 }
 
 impl<F> CallOnce<F> {
-    fn new(f: F) -> Self {
+    /// Wraps `f` so it can be called once through [`FillFn`].
+    pub const fn new(f: F) -> Self {
         Self { inner: Some(f) }
     }
 }
@@ -332,8 +420,8 @@ pub unsafe trait ErasedMem {
         fill: &mut dyn FillFn<Self::Item>,
     ) -> Result<&mut [Self::Item]>;
 
-    /// Removes the last `cap` elements (type-erased).
-    fn erased_shrink(&mut self, cap: usize) -> Result<()>;
+    /// Removes the last `count` elements (type-erased).
+    fn erased_shrink(&mut self, count: usize) -> Result<()>;
 
     /// Returns an optional capacity hint (type-erased).
     fn erased_size_hint(&self) -> Option<usize> {
@@ -362,8 +450,8 @@ macro_rules! impl_erased {
                 (**self).erased_grow(cap, &mut CallOnce::new(fill))
             }}
 
-            fn shrink(&mut self, cap: usize) -> Result<()> {
-                (**self).erased_shrink(cap)
+            fn shrink(&mut self, count: usize) -> Result<()> {
+                (**self).erased_shrink(count)
             }
 
             fn size_hint(&self) -> Option<usize> {
@@ -398,8 +486,8 @@ unsafe impl<All: RawMem + ?Sized> ErasedMem for All {
         unsafe { self.grow(cap, |inited, slices| fill.call(inited, slices)) }
     }
 
-    fn erased_shrink(&mut self, cap: usize) -> Result<()> {
-        self.shrink(cap)
+    fn erased_shrink(&mut self, count: usize) -> Result<()> {
+        self.shrink(count)
     }
 
     fn erased_size_hint(&self) -> Option<usize> {
