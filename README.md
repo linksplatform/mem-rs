@@ -238,9 +238,9 @@ workarounds reuse them instead of copying code:
 | `capacity` | `page_size`, `round_up`, `bytes_of`, `page_elements`, `grown` |
 | `Slots` | Storage trait of `ArrayMem`, for custom buffers |
 | `virtual_mem::map_anonymous` | Anonymous page mapping |
-| `file_array::{read_exact_at, write_all_at}` | Positional file I/O on every platform |
+| `file_array::{read_at, write_at, read_exact_at, write_all_at, byte_offset}` | Positional file I/O on every platform |
 | `FileMapped::{remap, map, adopt_view, sync, close, stored_len}` | Manual file mapping control |
-| `async_mem::{spawn_io_thread, Task}` | The I/O thread of `AsyncMem` |
+| `async_mem::{spawn_io_thread, Task, broken_pipe}` | The I/O thread of `AsyncMem` |
 | `segmented::{locate, SegmentFactory}` | Index arithmetic and segment creation of `Segmented` |
 | `impl_slice_access!` | Slice access (`Deref`, `AsRef`, `IntoIterator`) for custom memory types |
 

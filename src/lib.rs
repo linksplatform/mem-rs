@@ -44,7 +44,9 @@
 //! and truncating slots), [`capacity`] (page size and rounding),
 //! [`uninit`] (`MaybeUninit` slice helpers), [`Slots`] (storage of an
 //! [`ArrayMem`]), [`virtual_mem::map_anonymous`],
-//! [`file_array::read_exact_at`]/[`file_array::write_all_at`],
+//! the positional I/O of [`file_array`] ([`file_array::read_at`],
+//! [`file_array::write_at`], [`file_array::read_exact_at`],
+//! [`file_array::write_all_at`]),
 //! [`impl_slice_access!`] and the remap primitives of [`FileMapped`].
 //!
 //! # Quick start

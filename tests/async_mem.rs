@@ -192,7 +192,12 @@ async fn async_mem_survives_a_panicking_task() {
 async fn async_mem_rejects_operations_after_shutdown() {
     let mut mem = AsyncFileMem::<u64>::temp().unwrap();
     mem.shutdown().await.unwrap();
-    assert!(mem.len().await.is_err());
+    let Err(platform_mem::Error::System(err)) = mem.len().await else {
+        panic!("operations after shutdown must fail");
+    };
+    assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    let expected = platform_mem::async_mem::broken_pipe("x");
+    assert!(matches!(expected, platform_mem::Error::System(e) if e.kind() == err.kind()));
     // A second shutdown is a no-op.
     mem.shutdown().await.unwrap();
     assert!(format!("{mem:?}").contains("active: false"));

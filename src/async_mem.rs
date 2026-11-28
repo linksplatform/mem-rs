@@ -85,7 +85,10 @@ pub fn spawn_io_thread<M: Send + 'static>(
     })
 }
 
-fn broken_pipe(what: &str) -> Error {
+/// The error [`AsyncMem`] returns when its I/O thread is gone (shut down or
+/// a task panicked): [`BrokenPipe`](io::ErrorKind::BrokenPipe) with
+/// `what` as the message.
+pub fn broken_pipe(what: &str) -> Error {
     io::Error::new(io::ErrorKind::BrokenPipe, what).into()
 }
 

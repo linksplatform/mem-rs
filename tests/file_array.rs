@@ -3,7 +3,7 @@
 
 use platform_mem::{
     Error, FileArray,
-    file_array::{byte_offset, read_exact_at, write_all_at},
+    file_array::{byte_offset, read_at, read_exact_at, write_all_at, write_at},
 };
 
 #[test]
@@ -97,6 +97,11 @@ fn positional_helpers() -> Result<(), Error> {
     assert_eq!(&buf, b"\0\0\0hello");
     let err = read_exact_at(&file, &mut buf, 1).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    // Single calls may be partial: they stop at the end of the file.
+    assert_eq!(write_at(&file, b"!", 8)?, 1);
+    assert_eq!(read_at(&file, &mut buf, 6)?, 3);
+    assert_eq!(&buf[..3], b"lo!");
+    assert_eq!(read_at(&file, &mut buf, 9)?, 0);
     assert_eq!(byte_offset::<u32>(3)?, 12);
     assert!(byte_offset::<u64>(usize::MAX).is_err());
     Ok(())

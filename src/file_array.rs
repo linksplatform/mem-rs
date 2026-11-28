@@ -3,8 +3,9 @@
 //!
 //! Use it when mapping is undesirable: files on network shares, files
 //! larger than the address space, or many small random accesses that should
-//! not keep pages resident. The positional I/O helpers ([`read_exact_at`],
-//! [`write_all_at`]) work on every platform and are public for reuse.
+//! not keep pages resident. The positional I/O helpers ([`read_at`],
+//! [`write_at`], [`read_exact_at`], [`write_all_at`]) work on every platform
+//! and are public for reuse.
 
 use {
     crate::{Error, Result},
@@ -19,34 +20,53 @@ use {
     },
 };
 
-/// Reads exactly `buf.len()` bytes from `file` at byte `offset`, without
-/// moving the cursor on Unix and Windows.
+/// Reads up to `buf.len()` bytes from `file` at byte `offset` and returns
+/// how many were read; `0` means the file ends at `offset`. Doesn't move the
+/// cursor on Unix and Windows.
+///
+/// # Errors
+/// The error of the operating system.
+pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::read_at(file, buf, offset);
+    #[cfg(windows)]
+    return std::os::windows::fs::FileExt::seek_read(file, buf, offset);
+    #[cfg(not(any(unix, windows)))]
+    {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = file;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read(buf)
+    }
+}
+
+/// Writes up to `buf.len()` bytes to `file` at byte `offset`, extending the
+/// file if needed, and returns how many were written. Doesn't move the
+/// cursor on Unix and Windows.
+///
+/// # Errors
+/// The error of the operating system.
+pub fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<usize> {
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::write_at(file, buf, offset);
+    #[cfg(windows)]
+    return std::os::windows::fs::FileExt::seek_write(file, buf, offset);
+    #[cfg(not(any(unix, windows)))]
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = file;
+        file.seek(SeekFrom::Start(offset))?;
+        file.write(buf)
+    }
+}
+
+/// Reads exactly `buf.len()` bytes from `file` at byte `offset` with
+/// [`read_at`], retrying interrupted and partial reads.
 ///
 /// # Errors
 /// [`UnexpectedEof`](io::ErrorKind::UnexpectedEof) if the file ends first,
 /// or the error of the operating system.
-pub fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
-    #[cfg(unix)]
-    return std::os::unix::fs::FileExt::read_exact_at(file, buf, offset);
-    #[cfg(not(unix))]
-    return read_exact_at_loop(file, buf, offset);
-}
-
-/// Writes all of `buf` to `file` at byte `offset`, extending the file if
-/// needed, without moving the cursor on Unix and Windows.
-///
-/// # Errors
-/// [`WriteZero`](io::ErrorKind::WriteZero) if nothing could be written, or
-/// the error of the operating system.
-pub fn write_all_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
-    #[cfg(unix)]
-    return std::os::unix::fs::FileExt::write_all_at(file, buf, offset);
-    #[cfg(not(unix))]
-    return write_all_at_loop(file, buf, offset);
-}
-
-#[cfg(not(unix))]
-fn read_exact_at_loop(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
+pub fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
     while !buf.is_empty() {
         match read_at(file, buf, offset) {
             Ok(0) => {
@@ -66,8 +86,13 @@ fn read_exact_at_loop(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::R
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn write_all_at_loop(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result<()> {
+/// Writes all of `buf` to `file` at byte `offset` with [`write_at`],
+/// retrying interrupted and partial writes.
+///
+/// # Errors
+/// [`WriteZero`](io::ErrorKind::WriteZero) if nothing could be written, or
+/// the error of the operating system.
+pub fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result<()> {
     while !buf.is_empty() {
         match write_at(file, buf, offset) {
             Ok(0) => {
@@ -85,30 +110,6 @@ fn write_all_at_loop(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result
         }
     }
     Ok(())
-}
-
-#[cfg(windows)]
-fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
-    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
-}
-
-#[cfg(windows)]
-fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<usize> {
-    std::os::windows::fs::FileExt::seek_write(file, buf, offset)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn read_at(mut file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
-    use std::io::{Read, Seek, SeekFrom};
-    file.seek(SeekFrom::Start(offset))?;
-    file.read(buf)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn write_at(mut file: &File, buf: &[u8], offset: u64) -> io::Result<usize> {
-    use std::io::{Seek, SeekFrom, Write};
-    file.seek(SeekFrom::Start(offset))?;
-    file.write(buf)
 }
 
 /// Byte offset of the element `index` of `T`.
