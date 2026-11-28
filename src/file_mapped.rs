@@ -213,6 +213,7 @@ impl<T> FileMapped<T> {
             }
             Err(error) => error,
         };
+        log::warn!("failed to remap {:?}, restoring {restore_len} bytes: {error}", self.file);
         match (restore_len > 0).then(|| self.map(restore_len)) {
             // SAFETY: the view maps the file from its start.
             Some(Ok(mmap)) => unsafe { self.adopt_view(mmap) },

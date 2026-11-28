@@ -163,6 +163,7 @@ impl<T: Pod> FileArray<T> {
     pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
         let file =
             OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+        log::debug!("opened {file:?} as an array of {}", std::any::type_name::<T>());
         Ok(Self::new(file))
     }
 
@@ -246,6 +247,7 @@ impl<T: Pod> FileArray<T> {
 
     /// Truncates the file or extends it with zeroed elements.
     pub fn set_len(&self, len: usize) -> Result<()> {
+        log::trace!("resizing {:?} to {len} elements", self.file);
         self.file.set_len(byte_offset::<T>(len)?)?;
         Ok(())
     }
@@ -253,6 +255,7 @@ impl<T: Pod> FileArray<T> {
     /// Flushes the data and metadata to the disk.
     pub fn sync(&self) -> Result<()> {
         self.file.sync_all()?;
+        log::trace!("synced {:?}", self.file);
         Ok(())
     }
 }

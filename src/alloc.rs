@@ -77,7 +77,10 @@ impl<T, A: Allocator> Alloc<T, A> {
             },
             Some((ptr, old_layout)) => unsafe { self.alloc.shrink(ptr, old_layout, layout) },
         }
-        .map_err(|_| AllocError { layout, non_exhaustive: () })?;
+        .map_err(|_| {
+            log::warn!("failed to allocate {layout:?}");
+            AllocError { layout, non_exhaustive: () }
+        })?;
 
         // SAFETY: the new allocation holds `capacity` elements, at least the
         // initialized ones, which the allocator moved if needed.

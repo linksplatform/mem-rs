@@ -85,6 +85,7 @@ impl<T> VirtualMem<T> {
         if capacity == self.buf.capacity() {
             return Ok(());
         }
+        log::trace!("remapping {} -> {capacity} elements", self.buf.capacity());
         if capacity == 0 {
             self.mmap = None;
             // SAFETY: no element is left.

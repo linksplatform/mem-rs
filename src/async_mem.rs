@@ -71,12 +71,14 @@ pub fn spawn_io_thread<M: Send + 'static>(
     done: oneshot::Sender<()>,
 ) -> io::Result<thread::JoinHandle<()>> {
     thread::Builder::new().name("platform-mem-io".into()).spawn(move || {
+        log::debug!("the I/O thread started");
         while let Ok(task) = tasks.recv() {
             if panic::catch_unwind(AssertUnwindSafe(|| task(&mut mem))).is_err() {
                 log::error!("a task of the I/O thread panicked");
             }
         }
         drop(mem);
+        log::debug!("the I/O thread stopped");
         let _ = done.send(());
     })
 }
