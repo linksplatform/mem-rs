@@ -18,7 +18,18 @@ on Linux, Windows and macOS.
 platform-mem = "0.5"
 # Or, for AsyncMem / AsyncFileMem:
 # platform-mem = { version = "0.5", features = ["async"] }
+# Or, mapping with mmap-rs instead of memmap2:
+# platform-mem = { version = "0.5", default-features = false, features = ["mmap-rs"] }
 ```
+
+| Feature | Enables |
+|---------|---------|
+| `memmap2` (default) | `map::Memmap2`, mapping through [memmap2](https://crates.io/crates/memmap2) |
+| `mmap-rs` | `map::MmapRs`, mapping through [mmap-rs](https://crates.io/crates/mmap-rs) |
+| `async` | `AsyncMem` and `AsyncFileMem` (through tokio's channels, usable from any runtime) |
+
+Without any feature, the dependency-free `map::Native` backend maps memory
+with `mmap` on Unix and `CreateFileMappingW` on Windows.
 
 The crate works on stable Rust (edition 2024, Rust 1.85 or newer).
 
@@ -34,7 +45,8 @@ The crate works on stable Rust (edition 2024, Rust 1.85 or newer).
 | `ArrayMem<T, S>`: `InlineMem<T, N>`, `SliceMem<T>`, `VirtualArray<T>`, boxed | Fixed-capacity slots | `ArrayMemory`, non-resizable memory ([Memory#48]) |
 | `FileArray<T>` | File read and written element by element, without mapping | `FileArrayMemory` |
 | `Segmented<M, F>` | One array over many memories, e.g. files on several drives | `DistributedDirectMemory` ([Memory#21]) |
-| `AsyncMem<M>`, `AsyncFileMem<T>` | Any memory on a dedicated I/O thread (`async` feature) | — |
+| `Shared<M>` | Any memory shared between threads behind a reader-writer lock | — |
+| `AsyncMem<M>`, `AsyncFileMem<T, M>` | Any memory on a dedicated I/O thread (`async` feature) | — |
 
 | C# interface | Rust |
 |--------------|------|
@@ -112,9 +124,97 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The file length determines the stored extent, so applications track their
-logical element count themselves; see the
-[doublets persistence example](examples/doublets_persistence).
+`FileMapped::open` adopts every stored element at once. A `FileMapped` keeps
+its file a whole number of pages long, so the stored extent ends with zeros
+after the written elements; applications that need an exact count track it
+themselves, like the
+[doublets persistence example](examples/doublets_persistence):
+
+```rust
+use platform_mem::{FileMapped, RawMem};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("data.bin");
+    FileMapped::<u64>::from_path(&path)?.grow_from_slice(&[1, 2, 3])?;
+
+    let mem = FileMapped::<u64>::open(&path)?;
+    assert_eq!(mem[..4], [1, 2, 3, 0]);
+    Ok(())
+}
+```
+
+`flush`, `flush_async`, `flush_range` and `sync` write the elements back
+without closing the file, and a `Flusher` does so from another thread:
+
+```rust
+use platform_mem::{RawMem, TempFile};
+use std::thread;
+
+fn main() -> platform_mem::Result<()> {
+    let mut mem = TempFile::<u8>::new()?;
+    mem.grow_filled(4096, 1)?;
+    mem.flush_range(..100)?;
+    let flusher = mem.as_file_mapped().flusher();
+    thread::spawn(move || flusher.flush()).join().unwrap()?;
+    Ok(())
+}
+```
+
+### Mmap backends
+
+Every mapped type takes a `Mapper` that chooses how pages are mapped:
+`FileMapped<T, M>`, `TempFile<T, M>`, `VirtualMem<T, M>`, `VirtualArray<T, M>`
+and `AsyncFileMem<T, M>`. `M` defaults to `DefaultMapper`, the first enabled
+of `Memmap2`, `MmapRs` and `Native`, and every backend reads and writes the
+same file format:
+
+```rust
+use platform_mem::{FileMapped, RawMem, VirtualMem, map::{Mapper, Native}};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut native = VirtualMem::<u64, Native>::with_mapper();
+    native.grow_filled(1000, 7)?;
+    println!("mapped by {}", Native::NAME);
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("data.bin");
+    FileMapped::<u32, Native>::from_path_with_mapper(&path)?.grow_filled(3, 5)?;
+    // Read back with the default mapper.
+    assert_eq!(FileMapped::<u32>::open(&path)?[..3], [5, 5, 5]);
+    Ok(())
+}
+```
+
+A custom backend implements `Mapper` and the `unsafe` `View` trait.
+
+### Threads
+
+Every memory is `Send` and `Sync` when its elements are. `Shared` lets many
+threads read and grow the same memory, many readers or one writer at a time,
+and keeps working after a thread panics while holding it:
+
+```rust
+use platform_mem::{FileMapped, RawMem, Shared};
+use std::thread;
+
+fn main() -> platform_mem::Result<()> {
+    let mem = Shared::new(FileMapped::<u64>::new(tempfile::tempfile()?)?);
+    let threads: Vec<_> = (0..4)
+        .map(|i| {
+            let mem = mem.clone();
+            thread::spawn(move || mem.grow_filled(10, i))
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap()?;
+    }
+    assert_eq!(mem.len(), 40);
+    assert_eq!(mem.get(0), mem.read().first().copied());
+    mem.with(|file| file.sync())?;
+    Ok(())
+}
+```
 
 `FileArray` reads and writes elements of plain-data types without mapping,
 which suits network drives and huge files:
@@ -208,7 +308,9 @@ fn main() -> platform_mem::Result<()> {
 ### Async (requires the `async` feature)
 
 `AsyncMem` moves any memory to its own I/O thread, so page faults of a mapped
-file never block async tasks. `with` runs any operation of the backend:
+file never block async tasks. It needs no particular runtime. `with` runs any
+operation of the backend, and `AsyncFileMem` adds `open`, `flush`, `sync` and
+`flusher`:
 
 ```rust
 use platform_mem::{AsyncFileMem, RawMem};
@@ -221,6 +323,7 @@ async fn main() -> platform_mem::Result<()> {
     assert_eq!(mem.get(0).await?, Some(123));
     let sum = mem.with(|mem| mem.iter().sum::<u64>()).await?;
     assert_eq!(sum, 123 + 99 * 42);
+    mem.sync().await?;
     mem.shutdown().await // Or drop it, which blocks until the file is synced.
 }
 ```
@@ -237,9 +340,11 @@ workarounds reuse them instead of copying code:
 | `uninit` | Stable `MaybeUninit` slice helpers |
 | `capacity` | `page_size`, `round_up`, `bytes_of`, `page_elements`, `grown` |
 | `Slots` | Storage trait of `ArrayMem`, for custom buffers |
-| `virtual_mem::map_anonymous` | Anonymous page mapping |
+| `map::{Mapper, View, DefaultMapper, Native, Memmap2, MmapRs}` | Mapping backends; `map::page_range` |
+| `virtual_mem::{map_anonymous, view_ptr}` | Anonymous page mapping with any `Mapper` |
+| `MappedFile`, `Flusher`, `ViewGuard` | A file with its view, flushed from any thread |
 | `file_array::{read_at, write_at, read_exact_at, write_all_at, byte_offset}` | Positional file I/O on every platform |
-| `FileMapped::{remap, map, adopt_view, sync, close, stored_len}` | Manual file mapping control |
+| `FileMapped::{remap, remap_live, remap_extending, remap_unmapped, map, adopt_view, sync, close, stored_len}` | Manual file mapping control |
 | `async_mem::{spawn_io_thread, Task, broken_pipe}` | The I/O thread of `AsyncMem` |
 | `segmented::{locate, SegmentFactory}` | Index arithmetic and segment creation of `Segmented` |
 | `impl_slice_access!` | Slice access (`Deref`, `AsRef`, `IntoIterator`) for custom memory types |
