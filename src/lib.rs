@@ -68,6 +68,7 @@ mod file_mapped;
 pub mod raw_mem;
 pub mod raw_place;
 pub mod resizable;
+pub mod segmented;
 pub mod utils;
 pub mod virtual_mem;
 
@@ -85,6 +86,7 @@ pub use {
     raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
     raw_place::RawPlace,
     resizable::Resizable,
+    segmented::{SegmentFactory, Segmented},
     virtual_mem::{VirtualArray, VirtualMem, VirtualSlots},
 };
 
