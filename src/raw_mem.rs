@@ -33,6 +33,16 @@ pub enum Error {
         available: usize,
     },
 
+    /// The requested capacity cannot hold the initialized elements, which
+    /// must be removed first, for example with [`RawMem::truncate`].
+    #[error("can't set the capacity to {requested} elements, {used} are used")]
+    CapacityBelowUsed {
+        /// Requested capacity, in elements.
+        requested: usize,
+        /// Number of initialized elements.
+        used: usize,
+    },
+
     /// The memory allocator returned an error
     #[error("memory allocation of {layout:?} failed")]
     AllocError {

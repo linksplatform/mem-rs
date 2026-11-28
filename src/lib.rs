@@ -60,11 +60,15 @@
 
 mod access;
 mod alloc;
+pub mod array_mem;
+pub mod capacity;
 mod file_mapped;
 /// Core trait definitions, error types, and `MaybeUninit` helpers.
 pub mod raw_mem;
 pub mod raw_place;
+pub mod resizable;
 pub mod utils;
+pub mod virtual_mem;
 
 /// Async memory module providing [`AsyncFileMem`].
 ///
@@ -74,9 +78,12 @@ pub mod async_mem;
 
 pub use {
     alloc::Alloc,
+    array_mem::{ArrayMem, InlineMem, SliceMem, Slots},
     file_mapped::FileMapped,
     raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
     raw_place::RawPlace,
+    resizable::Resizable,
+    virtual_mem::{VirtualArray, VirtualMem, VirtualSlots},
 };
 
 #[cfg(feature = "async")]
@@ -135,6 +142,16 @@ macro_rules! delegate_memory {
                 }
             }
 
+            impl<$param> Resizable for $me<$param> {
+                fn capacity(&self) -> usize {
+                    self.0.capacity()
+                }
+
+                fn set_capacity(&mut self, capacity: usize) -> Result<()> {
+                    self.0.set_capacity(capacity)
+                }
+            }
+
             impl<T> fmt::Debug for $me<$param> {
                 fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
                     f.debug_tuple(stringify!($me)).field(&self.0).finish()
@@ -166,21 +183,6 @@ delegate_memory! {
         pub const fn new() -> Self {
             Self(Alloc::new(GlobalAlloc))
         }
-
-        /// See [`Alloc::capacity`].
-        pub const fn capacity(&self) -> usize {
-            self.0.capacity()
-        }
-
-        /// See [`Alloc::reserve`].
-        pub fn reserve(&mut self, additional: usize) -> Result<()> {
-            self.0.reserve(additional)
-        }
-
-        /// See [`Alloc::shrink_to_fit`].
-        pub fn shrink_to_fit(&mut self) -> Result<()> {
-            self.0.shrink_to_fit()
-        }
     }
 
     /// Memory backed by the system allocator.
@@ -189,21 +191,6 @@ delegate_memory! {
         /// Creates a new empty `System` memory.
         pub const fn new() -> Self {
             Self(Alloc::new(SystemAlloc))
-        }
-
-        /// See [`Alloc::capacity`].
-        pub const fn capacity(&self) -> usize {
-            self.0.capacity()
-        }
-
-        /// See [`Alloc::reserve`].
-        pub fn reserve(&mut self, additional: usize) -> Result<()> {
-            self.0.reserve(additional)
-        }
-
-        /// See [`Alloc::shrink_to_fit`].
-        pub fn shrink_to_fit(&mut self) -> Result<()> {
-            self.0.shrink_to_fit()
         }
     }
 

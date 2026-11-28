@@ -3,7 +3,7 @@
 
 use {
     allocator_api2::alloc::{AllocError, Allocator, Global as GlobalAlloc},
-    platform_mem::{Alloc, Error, FileMapped, Global, RawMem, Result},
+    platform_mem::{Alloc, Error, FileMapped, Global, RawMem, Resizable, Result},
     std::{
         alloc::Layout,
         cell::RefCell,

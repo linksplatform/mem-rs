@@ -1,5 +1,8 @@
 use {
-    crate::{Error::CapacityOverflow, RawMem, Result, raw_place::RawPlace, utils},
+    crate::{
+        Error::CapacityOverflow, RawMem, Resizable, Result, capacity, raw_place::RawPlace,
+        resizable, utils,
+    },
     memmap2::{MmapMut, MmapOptions},
     std::{
         alloc::Layout,
@@ -267,6 +270,21 @@ impl<T> RawMem for FileMapped<T> {
         self.stored_bytes = self.stored_bytes.min(bytes);
         self.buf.truncate(len);
         Ok(self.remap(bytes, bytes)?)
+    }
+}
+
+impl<T> Resizable for FileMapped<T> {
+    fn capacity(&self) -> usize {
+        self.buf.capacity()
+    }
+
+    /// Maps exactly `capacity` elements. The file is extended to cover
+    /// them, and shortened to them only after the stored elements, so a
+    /// smaller capacity never discards stored data.
+    fn set_capacity(&mut self, capacity: usize) -> Result<()> {
+        resizable::check_capacity(capacity, self.buf.len())?;
+        let bytes = capacity::bytes_of::<T>(capacity)? as u64;
+        Ok(self.remap(bytes.max(self.stored_bytes), bytes)?)
     }
 }
 

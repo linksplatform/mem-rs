@@ -2,7 +2,11 @@
 
 use {
     allocator_api2::alloc::Global as GlobalAlloc,
-    platform_mem::{Alloc, ErasedMem, FileMapped, Global, RawMem, Result, System, TempFile},
+    platform_mem::{
+        Alloc, ArrayMem, ErasedMem, FileMapped, Global, InlineMem, RawMem, Result, System,
+        TempFile, VirtualArray, VirtualMem, VirtualSlots,
+    },
+    std::mem::MaybeUninit,
     std::ops::DerefMut,
 };
 
@@ -58,6 +62,12 @@ fn every_backend_behaves_like_a_vec() -> Result<()> {
     check_vec_helpers(Alloc::new(GlobalAlloc))?;
     check_vec_helpers(TempFile::new()?)?;
     check_vec_helpers(FileMapped::new(tempfile::tempfile()?)?)?;
+    check_vec_helpers(VirtualMem::new())?;
+    check_vec_helpers(ArrayMem::with_capacity(8))?;
+    check_vec_helpers(InlineMem::<_, 8>::new_inline())?;
+    check_vec_helpers(VirtualArray::new(VirtualSlots::new(8)?))?;
+    check_vec_helpers(ArrayMem::new(vec![MaybeUninit::uninit(); 8]))?;
+    check_vec_helpers(ArrayMem::new(&mut [MaybeUninit::uninit(); 8][..]))?;
     let erased: Box<dyn ErasedMem<Item = u64>> = Box::new(Global::new());
     check_vec_helpers(erased)
 }
@@ -68,7 +78,11 @@ fn every_backend_is_a_slice() -> Result<()> {
     check_slice_access(System::new())?;
     check_slice_access(Alloc::new(GlobalAlloc))?;
     check_slice_access(TempFile::new()?)?;
-    check_slice_access(FileMapped::new(tempfile::tempfile()?)?)
+    check_slice_access(FileMapped::new(tempfile::tempfile()?)?)?;
+    check_slice_access(VirtualMem::new())?;
+    check_slice_access(ArrayMem::with_capacity(3))?;
+    check_slice_access(InlineMem::<_, 3>::new_inline())?;
+    check_slice_access(VirtualArray::new(VirtualSlots::new(3)?))
 }
 
 #[test]

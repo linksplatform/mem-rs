@@ -449,6 +449,7 @@ dependencies = [
  "libc",
  "log",
  "memmap2",
+ "page_size",
  "paste",
  "quickcheck",
  "quickcheck_macros",

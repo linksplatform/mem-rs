@@ -1,7 +1,7 @@
 use {
     crate::{
         Error::{AllocError, CapacityOverflow},
-        RawMem, RawPlace, Result, utils,
+        RawMem, RawPlace, Resizable, Result, resizable, utils,
     },
     allocator_api2::alloc::Allocator,
     std::{
@@ -16,7 +16,7 @@ use {
 ///
 /// Wraps any [`Allocator`] to provide a [`RawMem`] implementation.
 /// [`grow`](RawMem::grow) allocates exactly the requested capacity unless
-/// enough was [reserved](Self::reserve) before.
+/// enough was [reserved](Resizable::reserve) before.
 /// Memory is freed and elements are dropped when the `Alloc` is dropped.
 pub struct Alloc<T, A: Allocator> {
     buf: RawPlace<T>,
@@ -43,23 +43,6 @@ impl<T, A: Allocator> Alloc<T, A> {
     /// The pointer, length and capacity of the buffer.
     pub const fn place(&self) -> &RawPlace<T> {
         &self.buf
-    }
-
-    /// Number of elements the current allocation has room for.
-    pub const fn capacity(&self) -> usize {
-        self.buf.capacity()
-    }
-
-    /// Makes room for at least `additional` more elements, so the next
-    /// growths up to that size do not reallocate.
-    pub fn reserve(&mut self, additional: usize) -> Result<()> {
-        let required = self.buf.len().checked_add(additional).ok_or(CapacityOverflow)?;
-        if required > self.buf.capacity() { self.reallocate(required) } else { Ok(()) }
-    }
-
-    /// Releases the capacity that is not used by initialized elements.
-    pub fn shrink_to_fit(&mut self) -> Result<()> {
-        self.reallocate(self.buf.len())
     }
 
     /// Changes the allocation to hold exactly `capacity` elements, dropping
@@ -119,7 +102,7 @@ impl<T, A: Allocator> RawMem for Alloc<T, A> {
         addition: usize,
         fill: impl FnOnce(usize, (&mut [T], &mut [MaybeUninit<T>])),
     ) -> Result<&mut [T]> {
-        self.reserve(addition)?;
+        self.reserve_exact(addition)?;
         // SAFETY: the capacity was reserved above, allocators always provide
         // uninitialized memory, and the caller initializes it with `fill`.
         Ok(unsafe { self.buf.fill_tail(addition, 0, fill) })
@@ -128,6 +111,17 @@ impl<T, A: Allocator> RawMem for Alloc<T, A> {
     fn shrink(&mut self, count: usize) -> Result<()> {
         let len = utils::shrunk_len(self.buf.len(), count);
         self.reallocate(len)
+    }
+}
+
+impl<T, A: Allocator> Resizable for Alloc<T, A> {
+    fn capacity(&self) -> usize {
+        self.buf.capacity()
+    }
+
+    fn set_capacity(&mut self, capacity: usize) -> Result<()> {
+        resizable::check_capacity(capacity, self.buf.len())?;
+        self.reallocate(capacity)
     }
 }
 

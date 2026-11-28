@@ -6,9 +6,11 @@ use std::{
     fmt::{self, Formatter},
     marker::PhantomData,
     mem::{self, MaybeUninit},
-    ptr::{self, NonNull},
+    ptr::NonNull,
     slice,
 };
+
+use crate::utils;
 
 /// A contiguous buffer described by a pointer, an initialized length and a
 /// capacity, like the raw parts of a `Vec`.
@@ -123,19 +125,12 @@ impl<T> RawPlace<T> {
     ) -> &mut [T] {
         // Zero-sized types would need a capacity that is not backed by bytes.
         const { assert!(mem::size_of::<T>() != 0, "zero-sized types are not supported") };
-        debug_assert!(self.len + addition <= self.cap, "the tail must fit the capacity");
-
+        // SAFETY: the place is valid for `cap` elements, the first `len` are
+        // initialized, and the caller guarantees the rest.
         unsafe {
-            let (initialized, tail) = (
-                slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len),
-                slice::from_raw_parts_mut(
-                    self.ptr.as_ptr().add(self.len).cast::<MaybeUninit<T>>(),
-                    addition,
-                ),
-            );
-            fill(inited, (initialized, &mut *tail));
-            self.len += addition;
-            crate::raw_mem::uninit::assume_init_mut(tail)
+            let slots =
+                slice::from_raw_parts_mut(self.ptr.as_ptr().cast::<MaybeUninit<T>>(), self.cap);
+            utils::fill_slots(slots, &mut self.len, addition, inited, fill)
         }
     }
 
@@ -145,19 +140,32 @@ impl<T> RawPlace<T> {
     /// The length is lowered before the tail is dropped, so a panicking
     /// destructor leaks the rest of the tail instead of dropping it twice.
     pub fn truncate(&mut self, len: usize) {
-        let old_len = self.len;
-        if len >= old_len {
-            return;
-        }
-        self.len = len;
-        // SAFETY: elements `len..old_len` were initialized and are no longer
-        // reachable through the place.
+        // SAFETY: the first `len` elements are initialized (type invariant).
         unsafe {
-            ptr::drop_in_place(ptr::slice_from_raw_parts_mut(
-                self.ptr.as_ptr().add(len),
-                old_len - len,
-            ));
+            let slots =
+                slice::from_raw_parts_mut(self.ptr.as_ptr().cast::<MaybeUninit<T>>(), self.cap);
+            utils::truncate_slots(slots, &mut self.len, len);
         }
+    }
+
+    /// The uninitialized slots after the elements, like
+    /// `Vec::spare_capacity_mut`. Write them, then
+    /// [`set_len`](Self::set_len) to count them as initialized.
+    pub fn spare_capacity_mut(&mut self) -> &mut [MaybeUninit<T>] {
+        // SAFETY: the place is valid for `cap` elements (type invariant).
+        unsafe {
+            slice::from_raw_parts_mut(self.ptr.as_ptr().add(self.len).cast(), self.cap - self.len)
+        }
+    }
+
+    /// Sets the number of initialized elements, like `Vec::set_len`.
+    ///
+    /// # Safety
+    /// `len` must not exceed [`capacity`](Self::capacity), and the first
+    /// `len` elements must be initialized.
+    pub unsafe fn set_len(&mut self, len: usize) {
+        debug_assert!(len <= self.cap, "the length must fit the capacity");
+        self.len = len;
     }
 
     /// Forgets the buffer and its elements without dropping them, leaving an
