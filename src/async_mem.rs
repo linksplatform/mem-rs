@@ -4,6 +4,8 @@
 //! [`Task`]s on it, one at a time. For a memory-mapped file
 //! ([`AsyncFileMem`]), page faults therefore never block async task threads.
 //!
+//! Requires the `async` feature.
+//!
 //! # Architecture
 //!
 //! ```text

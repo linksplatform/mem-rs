@@ -162,6 +162,13 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --all-features
 
+      - name: Check documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --all-features --no-deps
+          cargo doc --no-default-features --no-deps
+
       - name: Check file size limit
         run: rust-script scripts/check-file-size.rs
 

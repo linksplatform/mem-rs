@@ -2,18 +2,50 @@
 //!
 //! `platform-mem` provides a unified [`RawMem`] trait that abstracts over
 //! different memory storage strategies: heap allocators, memory-mapped files,
-//! and temporary files. Code written against [`RawMem`] works with any backend.
+//! anonymous virtual memory and fixed buffers. Code written against
+//! [`RawMem`] works with any backend, and every backend dereferences to a
+//! slice, so it is indexed and iterated like a `Vec`.
 //!
 //! # Backends
 //!
-//! | Type | Storage | Use case |
-//! |------|---------|----------|
-//! | [`Global<T>`] | Rust global allocator | General-purpose in-memory storage |
-//! | [`System<T>`] | System allocator | When you need the OS allocator specifically |
-//! | [`Alloc<T, A>`] | Any [`Allocator`](allocator_api2::alloc::Allocator) | Custom allocator strategies |
-//! | [`FileMapped<T>`] | Memory-mapped file | Persistent storage, large datasets |
-//! | [`TempFile<T>`] | Temporary mmap file | Anonymous storage cleaned on drop |
-//! | [`AsyncFileMem<T>`](async_mem::AsyncFileMem) | Async mmap via I/O thread | Non-blocking file-backed storage (requires `async` feature) |
+//! | Type | Storage | C# `Platform.Memory` counterpart |
+//! |------|---------|----------------------------------|
+//! | [`Global<T>`] | Rust global allocator | `HeapResizableDirectMemory` |
+//! | [`System<T>`] | System allocator | `HeapResizableDirectMemory` |
+//! | [`Alloc<T, A>`] | Any [`Allocator`](allocator_api2::alloc::Allocator) | — |
+//! | [`FileMapped<T>`] | Memory-mapped file | `FileMappedResizableDirectMemory` |
+//! | [`TempFile<T>`] | Memory-mapped temporary file | `TemporaryFileMappedResizableDirectMemory` |
+//! | [`VirtualMem<T>`] | Anonymous virtual memory pages | `VirtualResizableDirectMemory` (Memory#11) |
+//! | [`ArrayMem<T, S>`] | Fixed slots: [`InlineMem`], [`SliceMem`], [`VirtualArray`], boxed | `ArrayMemory`, non-resizable memory (Memory#48) |
+//! | [`FileArray<T>`] | File accessed with positional reads and writes | `FileArrayMemory` |
+//! | [`Segmented<M, F>`] | Many memories, e.g. files on several drives | `DistributedDirectMemory` (Memory#21) |
+//! | `AsyncMem<M>` | Any memory on a dedicated I/O thread | — (requires the `async` feature) |
+//!
+//! Growable backends implement [`Resizable`] (C# `IResizableDirectMemory`):
+//! [`capacity`](Resizable::capacity) is the reserved capacity and
+//! [`len`](RawMem::len) the used one.
+//!
+//! # Access styles
+//!
+//! - Safe slices: `&mem[..]`, `mem[i]`, `mem.iter()`, `for x in &mut mem`,
+//!   [`allocated`](RawMem::allocated) and every slice method.
+//! - Raw pointers: `mem.as_ptr()`, `mem.as_mut_ptr()`, or
+//!   [`RawPlace::as_non_null`] through `place()`, which stay valid until the
+//!   memory grows, shrinks or is dropped.
+//! - Bytes of plain data: [`bytemuck::cast_slice`] on any slice.
+//! - Dynamic dispatch: [`ErasedMem`].
+//! - Async: `AsyncMem` with the `async` feature.
+//!
+//! # Building blocks
+//!
+//! Every backend is assembled from public parts, so a custom backend or a
+//! workaround reuses them instead of copying code: [`RawPlace`] (the
+//! pointer, length and capacity with their invariants), [`utils`] (filling
+//! and truncating slots), [`capacity`] (page size and rounding),
+//! [`uninit`] (`MaybeUninit` slice helpers), [`Slots`] (storage of an
+//! [`ArrayMem`]), [`virtual_mem::map_anonymous`],
+//! [`file_array::read_exact_at`]/[`file_array::write_all_at`],
+//! [`impl_slice_access!`] and the remap primitives of [`FileMapped`].
 //!
 //! # Quick start
 //!
@@ -49,8 +81,14 @@
 //!
 //! # Features
 //!
-//! - **`async`** — enables [`AsyncFileMem`] for non-blocking
-//!   file-backed memory via a dedicated I/O thread (requires tokio).
+//! - **`async`** — enables `AsyncMem` and `AsyncFileMem`, which run a
+//!   memory on a dedicated I/O thread (requires tokio).
+//!
+//! # Logging
+//!
+//! Opening, syncing, closing and remapping files, reallocations, the I/O
+//! thread lifetime and recovered failures are reported through the [`log`]
+//! crate; enable a logger such as `env_logger` to see them.
 
 // special lint
 #![cfg_attr(not(test), forbid(clippy::unwrap_used))]
@@ -72,11 +110,13 @@ pub mod segmented;
 pub mod utils;
 pub mod virtual_mem;
 
-/// Async memory module providing [`AsyncFileMem`].
-///
-/// Requires the `async` feature flag.
 #[cfg(feature = "async")]
 pub mod async_mem;
+
+/// Compiles and runs the README examples as doctests.
+#[cfg(all(doctest, feature = "async"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
 
 pub use {
     alloc::Alloc,
