@@ -50,11 +50,12 @@ fn failed_extension_keeps_the_old_view() -> Result<()> {
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
-    use std::fs::File;
-
     #[cfg(target_os = "linux")]
     let file = {
-        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::{
+            fs::File,
+            os::fd::{AsRawFd, FromRawFd},
+        };
 
         // A memfd sealed against shrinking can still be mapped, written, and extended.
         let fd = unsafe { libc::memfd_create(c"resize-safety".as_ptr(), libc::MFD_ALLOW_SEALING) };
