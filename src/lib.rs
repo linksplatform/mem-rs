@@ -92,7 +92,10 @@ fn _assertion() {
 macro_rules! delegate_memory {
     ($($(#[$attr:meta])* $me:ident<$param:ident>($inner:ty) { $($body:tt)* } )*) => {$(
         $(#[$attr])*
-        pub struct $me<$param>($inner);
+        pub struct $me<$param>(
+            /// The backend this type delegates to.
+            pub $inner,
+        );
 
         impl<$param> $me<$param> {
             $($body)*
@@ -163,6 +166,21 @@ delegate_memory! {
         pub const fn new() -> Self {
             Self(Alloc::new(GlobalAlloc))
         }
+
+        /// See [`Alloc::capacity`].
+        pub const fn capacity(&self) -> usize {
+            self.0.capacity()
+        }
+
+        /// See [`Alloc::reserve`].
+        pub fn reserve(&mut self, additional: usize) -> Result<()> {
+            self.0.reserve(additional)
+        }
+
+        /// See [`Alloc::shrink_to_fit`].
+        pub fn shrink_to_fit(&mut self) -> Result<()> {
+            self.0.shrink_to_fit()
+        }
     }
 
     /// Memory backed by the system allocator.
@@ -171,6 +189,21 @@ delegate_memory! {
         /// Creates a new empty `System` memory.
         pub const fn new() -> Self {
             Self(Alloc::new(SystemAlloc))
+        }
+
+        /// See [`Alloc::capacity`].
+        pub const fn capacity(&self) -> usize {
+            self.0.capacity()
+        }
+
+        /// See [`Alloc::reserve`].
+        pub fn reserve(&mut self, additional: usize) -> Result<()> {
+            self.0.reserve(additional)
+        }
+
+        /// See [`Alloc::shrink_to_fit`].
+        pub fn shrink_to_fit(&mut self) -> Result<()> {
+            self.0.shrink_to_fit()
         }
     }
 
@@ -189,8 +222,19 @@ delegate_memory! {
             Self::from_temp(tempfile::tempfile_in(path))
         }
 
-        fn from_temp(file: io::Result<File>) -> io::Result<Self> {
+        /// Wraps an already created temporary file.
+        pub fn from_temp(file: io::Result<File>) -> io::Result<Self> {
             file.and_then(FileMapped::new).map(Self)
+        }
+
+        /// See [`FileMapped::sync`].
+        pub fn sync(&self) -> io::Result<()> {
+            self.0.sync()
+        }
+
+        /// See [`FileMapped::close`].
+        pub fn close(self) -> io::Result<()> {
+            self.0.close()
         }
     }
 }
