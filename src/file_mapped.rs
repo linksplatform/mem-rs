@@ -525,7 +525,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
     }
 
     /// [`remap`](Self::remap) for systems that refuse to resize a file while
-    /// any view of it exists, such as Windows.
+    /// a view covers the changed bytes, such as Windows, which refuses to
+    /// truncate a mapped file.
     pub fn remap_unmapped(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
         // Both the old view and the new length cover the initialized
         // elements, and the file keeps at least this many bytes whether the

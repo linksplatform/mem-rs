@@ -146,8 +146,8 @@ fn map_past_the_end<M: Mapper>() -> Result<()> {
     Ok(())
 }
 
-/// Growth while another view of the file exists: Windows refuses to resize
-/// such a file, so only mappers that extend files grow it there.
+/// Growth while another view of the file exists. Windows refuses to
+/// truncate such a file, but extending it works with every mapper.
 fn growth_with_another_view<M: Mapper>() -> Result<()> {
     let file = tempfile::tempfile()?;
     file.set_len(4_096)?;
@@ -155,17 +155,12 @@ fn growth_with_another_view<M: Mapper>() -> Result<()> {
     let blocker = unsafe { M::map_file(&file, 4_096) }?;
     let mut mem = FileMapped::<u64, M>::with_mapper(file)?;
     // The file holds 512 zeroed elements, which growth adopts.
-    let grown = mem.grow_filled(100_000, 5).map(|tail| tail.len());
-    if cfg!(windows) && !M::EXTENDS_FILE {
-        assert!(grown.is_err());
-        assert!(mem.is_empty());
-    } else {
-        assert_eq!(grown?, 100_000);
-        assert_eq!(mem[..512], [0; 512]);
-        assert!(mem[512..].iter().all(|&x| x == 5));
-        mem.allocated_mut()[0] = 9;
-        assert_eq!(blocker.as_slice()[..8], 9_u64.to_ne_bytes());
-    }
+    assert_eq!(mem.grow_filled(100_000, 5)?.len(), 100_000);
+    assert_eq!(mem[..512], [0; 512]);
+    assert!(mem[512..].iter().all(|&x| x == 5));
+    // Both views show the same file.
+    mem.allocated_mut()[0] = 9;
+    assert_eq!(blocker.as_slice()[..8], 9_u64.to_ne_bytes());
     drop(blocker);
     mem.grow_filled(10, 6)?;
     assert_eq!(mem[mem.len() - 1], 6);

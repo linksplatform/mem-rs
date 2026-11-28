@@ -98,9 +98,10 @@ pub trait Mapper: 'static {
     const NAME: &'static str;
 
     /// Whether [`map_file`](Self::map_file) extends a shorter file to `len`
-    /// bytes, even while other views of the file exist. Windows refuses to
-    /// resize a mapped file, so such a mapper lets
-    /// [`FileMapped`](crate::FileMapped) grow there without unmapping first.
+    /// bytes, even while other views of the file exist. On Windows such a
+    /// mapper lets [`FileMapped`](crate::FileMapped) grow by mapping the
+    /// larger view before releasing the old one, instead of unmapping first
+    /// to resize the file.
     const EXTENDS_FILE: bool = false;
 
     /// Maps the first `len` bytes of `file` for reading and writing,
@@ -198,11 +199,19 @@ unsafe impl View for memmap2::MmapMut {
 
     fn flush_range(&self, offset: usize, len: usize) -> io::Result<()> {
         page_range(offset, len, View::len(self))?;
+        // On Windows `FlushViewOfFile` flushes to the end of the view for a
+        // zero length, which fails at the end of the view.
+        if len == 0 {
+            return Ok(());
+        }
         Self::flush_range(self, offset, len)
     }
 
     fn flush_range_async(&self, offset: usize, len: usize) -> io::Result<()> {
         page_range(offset, len, View::len(self))?;
+        if len == 0 {
+            return Ok(());
+        }
         Self::flush_async_range(self, offset, len)
     }
 }

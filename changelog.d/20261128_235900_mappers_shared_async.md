@@ -31,4 +31,4 @@ bump: minor
 
 ### Fixed
 - Bytes cut by a shrink, and reused file bytes, read as zeros when `grow_zeroed` grows over them again, on every mapper.
-- The mmap-rs flush checks its range even when it is empty.
+- The mmap-rs flush checks its range even when it is empty, and an empty flush at the end of a memmap2 view no longer fails on Windows (`FlushViewOfFile` treats a zero length as "to the end").
