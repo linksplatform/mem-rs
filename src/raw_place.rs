@@ -82,12 +82,24 @@ impl<T> RawPlace<T> {
     pub fn shrink_to(&mut self, cap: usize) {
         assert!(cap <= self.cap);
 
-        unsafe {
-            ptr::drop_in_place(&mut self.as_slice_mut()[cap..]);
-        }
-
+        // Like `Vec::truncate`, forget the tail before dropping it: if a
+        // destructor panics, the remaining tail leaks instead of being dropped
+        // again later through `as_slice_mut`.
+        let len = self.len;
+        self.len = len.min(cap);
         self.cap = cap;
-        self.len = cap;
+        if len > cap {
+            unsafe {
+                let tail = ptr::slice_from_raw_parts_mut(self.ptr.as_ptr().add(cap), len - cap);
+                ptr::drop_in_place(tail);
+            }
+        }
+    }
+
+    /// Forgets the place without dropping its elements.
+    #[cfg_attr(unix, allow(dead_code))] // only needed where resizing unmaps first
+    pub fn forget(&mut self) {
+        *self = Self::dangling();
     }
 
     pub fn set_ptr(&mut self, ptr: NonNull<[u8]>) {

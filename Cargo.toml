@@ -39,6 +39,9 @@ quickcheck_macros = "1"
 criterion = { version = "0.8", features = ["html_reports"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
+
 [lints.rust]
 unsafe_code = "allow"
 

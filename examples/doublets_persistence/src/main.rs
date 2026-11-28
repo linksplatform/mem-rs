@@ -1,4 +1,4 @@
-//! Reproduce issue #36 with doublets 0.5.0 and the local platform-mem package.
+//! Reproduce issue #36 with doublets 0.21.0 and the local platform-mem package.
 
 use doublets::{
     Doublets,

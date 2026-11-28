@@ -202,6 +202,16 @@ jobs:
       - name: Run doc tests
         run: cargo test --doc --verbose
 
+      - name: Check doublets example uses local platform-mem
+        shell: bash
+        run: |
+          tree=$(cargo tree --manifest-path examples/doublets_persistence/Cargo.toml -i platform-mem --depth 0)
+          echo "$tree"
+          if ! grep -qE '^platform-mem v[^ ]+ \(' <<< "$tree"; then
+            echo "::error::examples/doublets_persistence resolves platform-mem from crates.io, so its [patch] is unused. Bump the doublets version there to one that depends on this platform-mem version."
+            exit 1
+          fi
+
       - name: Verify doublets store persistence
         run: cargo run --manifest-path examples/doublets_persistence/Cargo.toml
 
