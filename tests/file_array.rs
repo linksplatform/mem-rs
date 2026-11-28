@@ -77,6 +77,8 @@ fn shared_between_threads() -> Result<(), Error> {
     array.set_len(8)?;
     std::thread::scope(|scope| {
         let array = &array;
+        // Collecting spawns every writer before joining any of them.
+        #[allow(clippy::needless_collect)]
         let writers: Vec<_> =
             (0..8).map(|index| scope.spawn(move || array.set(index, index as u64 * 10))).collect();
         writers.into_iter().try_for_each(|writer| writer.join().expect("writer panicked"))
