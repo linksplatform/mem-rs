@@ -25,6 +25,7 @@ async = ["tokio"]
 
 [dependencies]
 allocator-api2 = "0.4"
+log = "0.4"
 memmap2 = "0.9"
 tempfile = "3"
 thiserror = "2"

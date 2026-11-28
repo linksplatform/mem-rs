@@ -62,8 +62,8 @@ mod alloc;
 mod file_mapped;
 /// Core trait definitions, error types, and `MaybeUninit` helpers.
 pub mod raw_mem;
-mod raw_place;
-mod utils;
+pub mod raw_place;
+pub mod utils;
 
 /// Async memory module providing [`AsyncFileMem`].
 ///
@@ -71,11 +71,11 @@ mod utils;
 #[cfg(feature = "async")]
 pub mod async_mem;
 
-pub(crate) use raw_place::RawPlace;
 pub use {
     alloc::Alloc,
     file_mapped::FileMapped,
     raw_mem::{ErasedMem, Error, RawMem, Result},
+    raw_place::RawPlace,
 };
 
 #[cfg(feature = "async")]

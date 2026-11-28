@@ -80,7 +80,7 @@ mod alloc_tests {
     }
 
     #[test]
-    #[should_panic(expected = "Tried to shrink to a larger capacity")]
+    #[should_panic(expected = "Tried to shrink 10 elements, but only 5 are initialized")]
     fn shrink_beyond_capacity_panics() {
         let mut alloc: Alloc<u64, GlobalAlloc> = Alloc::new(GlobalAlloc);
         alloc.grow_filled(5, 42).unwrap();

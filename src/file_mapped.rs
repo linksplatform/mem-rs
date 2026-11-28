@@ -8,7 +8,7 @@ use {
         io,
         mem::{self, MaybeUninit},
         path::Path,
-        ptr::{self, NonNull},
+        ptr::NonNull,
     },
 };
 
@@ -16,37 +16,44 @@ use {
 ///
 /// Elements are stored directly in a memory-mapped region backed by a file.
 /// The file is resized and remapped on each [`grow`](RawMem::grow) or
-/// [`shrink`](RawMem::shrink) call. Data is synced to disk on drop.
+/// [`shrink`](RawMem::shrink) call. Data is flushed and synced to disk by
+/// [`sync`](Self::sync), [`close`](Self::close) and on drop.
 ///
-/// The file is guaranteed to be at least 4 KiB (one page) to satisfy
-/// OS-level mmap requirements.
+/// The file is guaranteed to be at least [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE)
+/// bytes long to satisfy OS-level mmap requirements.
 ///
 /// Growth through [`grow_filled`](RawMem::grow_filled),
 /// [`grow_zeroed`](RawMem::grow_zeroed), or [`grow_with`](RawMem::grow_with)
 /// preserves complete elements present when the file was opened and initializes
 /// only the new tail. Padding added on opening is initialized on first growth.
+///
+/// Every resize keeps the current view until its replacement exists, so a
+/// failed resize leaves the memory usable with its previous contents.
 pub struct FileMapped<T> {
     buf: RawPlace<T>,
     mmap: Option<MmapMut>,
-    pub(crate) file: File,
+    file: File,
     // Existing file data plus successfully initialized growth, excluding fresh
-    // minimum-page padding. This can exceed the currently mapped region.
-    initialized_size: u64,
+    // minimum-size padding. This can exceed the currently mapped region.
+    stored_bytes: u64,
 }
 
 impl<T> FileMapped<T> {
+    /// Files shorter than this are extended on opening, because some
+    /// systems cannot map empty files.
+    pub const MIN_FILE_SIZE: u64 = 4096;
+
     /// Creates a `FileMapped` from an already-opened file.
     ///
-    /// If the file is smaller than one page (4 KiB), it is extended.
+    /// If the file is shorter than [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE), it
+    /// is extended. Nothing is mapped until the first growth.
     pub fn new(file: File) -> io::Result<Self> {
-        const MIN_PAGE_SIZE: u64 = 4096;
-
-        let initialized_size = file.metadata()?.len();
-        if initialized_size < MIN_PAGE_SIZE {
-            file.set_len(MIN_PAGE_SIZE)?;
+        let stored_bytes = file.metadata()?.len();
+        if stored_bytes < Self::MIN_FILE_SIZE {
+            file.set_len(Self::MIN_FILE_SIZE)?;
         }
-
-        Ok(Self { file, buf: RawPlace::dangling(), mmap: None, initialized_size })
+        log::debug!("opened {file:?} holding {stored_bytes} bytes");
+        Ok(Self { file, buf: RawPlace::dangling(), mmap: None, stored_bytes })
     }
 
     /// Opens (or creates) a file at `path` and wraps it in a `FileMapped`.
@@ -60,85 +67,158 @@ impl<T> FileMapped<T> {
             .and_then(Self::new)
     }
 
-    fn map_yet(&self, len: u64) -> io::Result<MmapMut> {
-        unsafe { MmapOptions::new().len(len as usize).map_mut(&self.file) }
+    /// The underlying file.
+    ///
+    /// # Safety
+    /// The file must not be shortened below the mapped region, which would
+    /// make accesses to the mapped elements fault.
+    pub const unsafe fn file(&self) -> &File {
+        &self.file
     }
 
-    /// Extends the file to `file_len` (when given) and maps its first
-    /// `map_len` bytes. The current view is replaced only after every fallible
-    /// step has succeeded, so on error `buf` still points to mapped memory.
-    #[cfg(unix)]
-    fn remap_grown(&mut self, file_len: Option<u64>, map_len: u64) -> io::Result<NonNull<[u8]>> {
-        // Unix allows resizing a file with a live view, so the old view stays
-        // until the new one exists.
-        if let Some(len) = file_len {
-            self.file.set_len(len)?;
-        }
-        let mmap = self.map_yet(map_len)?;
-        Ok(self.replace_view(mmap))
+    /// The pointer, length and capacity of the mapped elements.
+    pub const fn place(&self) -> &RawPlace<T> {
+        &self.buf
     }
 
-    /// Maps the first `len` bytes of the file and truncates it to `len`.
-    /// On error `buf` still points to mapped memory covering `len` bytes.
-    #[cfg(unix)]
-    fn remap_shrunk(&mut self, len: u64) -> io::Result<NonNull<[u8]>> {
-        let mmap = self.map_yet(len)?;
-        let ptr = self.replace_view(mmap);
-        if let Err(err) = self.file.set_len(len) {
-            // The smaller view is already live and covers every remaining
-            // element, so a failed truncation only leaves a longer file.
-            self.buf.set_ptr(ptr);
-            return Err(err);
-        }
-        Ok(ptr)
+    /// The current view of the file, if anything is mapped.
+    pub const fn view(&self) -> Option<&MmapMut> {
+        self.mmap.as_ref()
     }
 
-    #[cfg(not(unix))]
-    fn remap_grown(&mut self, file_len: Option<u64>, map_len: u64) -> io::Result<NonNull<[u8]>> {
-        self.remap_unmapped(file_len, map_len)
-    }
-
-    #[cfg(not(unix))]
-    fn remap_shrunk(&mut self, len: u64) -> io::Result<NonNull<[u8]>> {
-        self.remap_unmapped(Some(len), len)
-    }
-
-    /// Windows refuses to resize a file while any view of it exists, so the
-    /// current view is unmapped first and restored if a later step fails.
-    #[cfg(not(unix))]
-    fn remap_unmapped(&mut self, file_len: Option<u64>, map_len: u64) -> io::Result<NonNull<[u8]>> {
-        // `buf` covers this many bytes: the old view on growth, or the
-        // already shrunk capacity on shrinking.
-        let restore_len = self.mapped_len().min(map_len);
-        let _ = self.mmap.take();
-        let result = match file_len.map_or(Ok(()), |len| self.file.set_len(len)) {
-            Ok(()) => self.map_yet(map_len),
-            Err(err) => Err(err),
-        };
-        result.map(|mmap| self.replace_view(mmap)).inspect_err(|_| {
-            // The file still covers `restore_len` bytes: a failed extension
-            // keeps the old length, and a shrink never truncates below it.
-            match (restore_len > 0).then(|| self.map_yet(restore_len)) {
-                Some(Ok(mmap)) => {
-                    let ptr = self.replace_view(mmap);
-                    self.buf.set_ptr(ptr);
-                }
-                // Nothing is mapped, so detach the elements without dropping
-                // them. They stay in the file and the next growth adopts them
-                // again as initialized.
-                _ => self.buf.forget(),
-            }
-        })
-    }
-
-    #[cfg(not(unix))]
-    fn mapped_len(&self) -> u64 {
+    /// Number of bytes of the file that are currently mapped.
+    pub fn mapped_bytes(&self) -> u64 {
         self.mmap.as_ref().map_or(0, |mmap| mmap.len() as u64)
     }
 
-    fn replace_view(&mut self, mmap: MmapMut) -> NonNull<[u8]> {
-        // Dropping the previous `MmapMut` unmaps the old view.
-        NonNull::from(&mut self.mmap.insert(mmap)[..])
+    /// Number of complete elements stored in the file: the data present when
+    /// it was opened plus the initialized growth. Growth adopts this many
+    /// elements instead of initializing them again.
+    pub fn stored_len(&self) -> usize {
+        let stored = self.stored_bytes / mem::size_of::<T>().max(1) as u64;
+        usize::try_from(stored).unwrap_or(usize::MAX)
+    }
+
+    /// Flushes the mapped elements and syncs the file to disk, reporting
+    /// errors that a drop would ignore.
+    pub fn sync(&self) -> io::Result<()> {
+        if let Some(mmap) = &self.mmap {
+            mmap.flush()?;
+        }
+        self.file.sync_all()?;
+        log::trace!("synced {:?}", self.file);
+        Ok(())
+    }
+
+    /// Drops the elements, syncs the file and closes it, reporting the errors
+    /// that a drop would ignore.
+    pub fn close(mut self) -> io::Result<()> {
+        self.buf.truncate(0);
+        let result = self.sync();
+        // Nothing is left to sync when `self` is dropped.
+        self.buf.forget();
+        self.mmap = None;
+        log::debug!("closed {:?}", self.file);
+        result
+    }
+
+    /// Maps the first `bytes` bytes of the file. The current view is not
+    /// changed; see [`adopt_view`](Self::adopt_view).
+    pub fn map(&self, bytes: u64) -> io::Result<MmapMut> {
+        let len = usize::try_from(bytes).map_err(|_| io::Error::other(CapacityOverflow))?;
+        // SAFETY: like every memory map, the view is only valid while other
+        // processes do not truncate the file, which `FileMapped` assumes.
+        unsafe { MmapOptions::new().len(len).map_mut(&self.file) }
+    }
+
+    /// Makes `mmap` the current view, dropping (and unmapping) the previous one.
+    ///
+    /// # Panics
+    /// Panics if `mmap` is too short for the initialized elements.
+    ///
+    /// # Safety
+    /// `mmap` must map this file from its start, so the initialized elements
+    /// stay the same.
+    pub unsafe fn adopt_view(&mut self, mmap: MmapMut) {
+        let bytes = mmap.len();
+        assert!(
+            bytes / mem::size_of::<T>().max(1) >= self.buf.len(),
+            "the view must cover every initialized element"
+        );
+        let view = NonNull::from(&mut self.mmap.insert(mmap)[..]);
+        // SAFETY: mapped memory is page-aligned, so it is aligned for `T`,
+        // and the caller guarantees that it holds the initialized elements.
+        unsafe { self.buf.set_buffer(view.cast(), bytes / mem::size_of::<T>().max(1)) };
+    }
+
+    /// Resizes the file to `file_len` bytes and maps its first `map_len`
+    /// bytes as the new view.
+    ///
+    /// On systems that allow resizing a mapped file, the current view stays
+    /// until its replacement exists. Elsewhere (Windows), it is unmapped
+    /// first and mapped again if a later step fails. Either way, after an
+    /// error the elements are still usable through a valid view or, if not
+    /// even the old view could be restored, detached without being dropped.
+    ///
+    /// # Panics
+    /// Panics if `map_len` is longer than `file_len`, or too short for the
+    /// initialized elements.
+    pub fn remap(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
+        assert!(map_len <= file_len, "cannot map {map_len} bytes of a {file_len} byte file");
+        let initialized = mem::size_of::<T>() as u64 * self.buf.len() as u64;
+        assert!(map_len >= initialized, "the view must cover every initialized element");
+        log::trace!("remapping {:?} to {map_len} of {file_len} bytes", self.file);
+
+        if cfg!(unix) {
+            self.remap_live(file_len, map_len)
+        } else {
+            self.remap_unmapped(file_len, map_len)
+        }
+    }
+
+    /// [`remap`](Self::remap) for systems that allow resizing a mapped file.
+    pub fn remap_live(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
+        let old_file_len = self.file.metadata()?.len();
+        if file_len > old_file_len {
+            self.file.set_len(file_len)?;
+        }
+        let mmap = self.map(map_len)?;
+        // SAFETY: the view maps the file from its start.
+        unsafe { self.adopt_view(mmap) };
+        if file_len < old_file_len {
+            // The view already stops before `file_len`, so a failed
+            // truncation only leaves a longer file.
+            self.file.set_len(file_len)?;
+        }
+        Ok(())
+    }
+
+    /// [`remap`](Self::remap) for systems that refuse to resize a file while
+    /// any view of it exists, such as Windows.
+    pub fn remap_unmapped(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
+        // Both the old view and the new length cover the initialized
+        // elements, and the file keeps at least this many bytes whether the
+        // resize below succeeds or not.
+        let restore_len = self.mapped_bytes().min(map_len);
+        self.mmap = None;
+        let result = self.file.set_len(file_len).and_then(|()| self.map(map_len));
+        let error = match result {
+            Ok(mmap) => {
+                // SAFETY: the view maps the file from its start.
+                unsafe { self.adopt_view(mmap) };
+                return Ok(());
+            }
+            Err(error) => error,
+        };
+        match (restore_len > 0).then(|| self.map(restore_len)) {
+            // SAFETY: the view maps the file from its start.
+            Some(Ok(mmap)) => unsafe { self.adopt_view(mmap) },
+            // Nothing is mapped, so detach the elements without dropping
+            // them. They stay in the file and the next growth adopts them
+            // again as initialized.
+            _ => self.buf.forget(),
+        }
+        Err(error)
     }
 }
 
@@ -146,11 +226,11 @@ impl<T> RawMem for FileMapped<T> {
     type Item = T;
 
     fn allocated(&self) -> &[Self::Item] {
-        unsafe { self.buf.as_slice() }
+        self.buf.as_slice()
     }
 
     fn allocated_mut(&mut self) -> &mut [Self::Item] {
-        unsafe { self.buf.as_slice_mut() }
+        self.buf.as_slice_mut()
     }
 
     unsafe fn grow(
@@ -158,53 +238,44 @@ impl<T> RawMem for FileMapped<T> {
         addition: usize,
         fill: impl FnOnce(usize, (&mut [T], &mut [MaybeUninit<T>])),
     ) -> Result<&mut [T]> {
-        unsafe {
-            let cap = self.buf.cap().checked_add(addition).ok_or(CapacityOverflow)?;
-            // use layout to prevent all capacity bugs
-            let layout = Layout::array::<T>(cap).map_err(|_| CapacityOverflow)?;
-            let new_size = layout.size() as u64;
+        let len = self.buf.len().checked_add(addition).ok_or(CapacityOverflow)?;
+        // use layout to prevent all capacity bugs
+        let bytes = Layout::array::<T>(len).map_err(|_| CapacityOverflow)?.size() as u64;
+        let inited = self.stored_len().saturating_sub(self.buf.len()).min(addition);
 
-            let old_size = self.file.metadata()?.len();
-            let inited = (self.initialized_size / mem::size_of::<T>() as u64)
-                .saturating_sub(self.buf.cap() as u64)
-                .min(addition as u64) as usize;
-
-            // The old view stays valid until the file is extended and the new
-            // view is mapped, so a failure leaves `self` untouched.
-            let ptr = self.remap_grown((old_size < new_size).then_some(new_size), new_size)?;
-
-            let grown = self.buf.handle_fill((ptr.cast(), cap), inited, fill);
-            self.initialized_size = self.initialized_size.max(new_size);
-            Ok(grown)
+        if len > self.buf.capacity() {
+            let file_len = self.file.metadata()?.len().max(bytes);
+            self.remap(file_len, bytes)?;
         }
+        // SAFETY: the view covers `len` elements, the first `inited` elements
+        // of the tail are stored in the file, and the caller initializes the
+        // rest with `fill`.
+        let grown = unsafe { self.buf.fill_tail(addition, inited, fill) };
+        // Only after `fill` returns: a panicking `fill` keeps the length, and
+        // its partially written tail must not be adopted as stored either.
+        self.stored_bytes = self.stored_bytes.max(bytes);
+        Ok(grown)
     }
 
-    fn shrink(&mut self, cap: usize) -> Result<()> {
-        let cap = self.buf.cap().checked_sub(cap).expect("Tried to shrink to a larger capacity");
-        // This memory layout was valid for the larger capacity, so the smaller
-        // one cannot overflow.
-        let new_size = unsafe { mem::size_of::<T>().unchecked_mul(cap) } as u64;
+    fn shrink(&mut self, count: usize) -> Result<()> {
+        let len = utils::shrunk_len(self.buf.len(), count);
+        let bytes = mem::size_of::<T>() as u64 * len as u64;
 
         // The tail is about to be dropped, so it must not be adopted as
         // initialized by a later growth, even if a destructor panics or a
         // resize below fails.
-        self.initialized_size = self.initialized_size.min(new_size);
-        self.buf.shrink_to(cap);
-
-        let ptr = self.remap_shrunk(new_size)?;
-        self.buf.set_ptr(ptr);
-
-        Ok(())
+        self.stored_bytes = self.stored_bytes.min(bytes);
+        self.buf.truncate(len);
+        Ok(self.remap(bytes, bytes)?)
     }
 }
 
 impl<T> Drop for FileMapped<T> {
     fn drop(&mut self) {
-        unsafe {
-            ptr::drop_in_place(self.buf.as_slice_mut());
+        self.buf.truncate(0);
+        if self.mmap.is_some() {
+            let _ = self.sync();
         }
-
-        let _ = self.file.sync_all();
     }
 }
 

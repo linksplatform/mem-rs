@@ -1,25 +1,8 @@
 use std::{
     alloc::Layout,
     mem::MaybeUninit,
-    ops::{Bound, Range, RangeBounds},
+    ops::{Range, RangeBounds},
 };
-
-/// Converts a `RangeBounds` to a `Range` with bounds checking (stable alternative to `slice::range`)
-fn range_bounds_to_range<R: RangeBounds<usize>>(range: R, len: usize) -> Range<usize> {
-    let start = match range.start_bound() {
-        Bound::Included(&n) => n,
-        Bound::Excluded(&n) => n.checked_add(1).expect("range start overflow"),
-        Bound::Unbounded => 0,
-    };
-    let end = match range.end_bound() {
-        Bound::Included(&n) => n.checked_add(1).expect("range end overflow"),
-        Bound::Excluded(&n) => n,
-        Bound::Unbounded => len,
-    };
-    assert!(start <= end, "range start ({start}) > end ({end})");
-    assert!(end <= len, "range end ({end}) > length ({len})");
-    start..end
-}
 
 /// Errors that can occur during memory operations.
 #[derive(thiserror::Error, Debug)]
@@ -270,7 +253,7 @@ pub trait RawMem {
     where
         Self::Item: Clone,
     {
-        let Range { start, end } = range_bounds_to_range(range, self.allocated().len());
+        let Range { start, end } = crate::utils::range(range, self.allocated().len());
         unsafe {
             self.grow(end - start, |_, (within, uninit)| {
                 uninit::write_clone_of_slice(uninit, &within[start..end]);

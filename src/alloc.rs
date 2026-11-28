@@ -7,14 +7,16 @@ use {
     std::{
         alloc::Layout,
         fmt::{self, Debug, Formatter},
-        mem::{self, MaybeUninit},
-        ptr,
+        mem::MaybeUninit,
+        ptr::NonNull,
     },
 };
 
 /// Allocator-backed memory storage.
 ///
 /// Wraps any [`Allocator`] to provide a [`RawMem`] implementation.
+/// [`grow`](RawMem::grow) allocates exactly the requested capacity unless
+/// enough was [reserved](Self::reserve) before.
 /// Memory is freed and elements are dropped when the `Alloc` is dropped.
 pub struct Alloc<T, A: Allocator> {
     buf: RawPlace<T>,
@@ -32,17 +34,84 @@ impl<T, A: Allocator> Alloc<T, A> {
     pub const fn new(alloc: A) -> Self {
         Self { buf: RawPlace::dangling(), alloc }
     }
+
+    /// The allocator used for this memory.
+    pub const fn allocator(&self) -> &A {
+        &self.alloc
+    }
+
+    /// The pointer, length and capacity of the buffer.
+    pub const fn place(&self) -> &RawPlace<T> {
+        &self.buf
+    }
+
+    /// Number of elements the current allocation has room for.
+    pub const fn capacity(&self) -> usize {
+        self.buf.capacity()
+    }
+
+    /// Makes room for at least `additional` more elements, so the next
+    /// growths up to that size do not reallocate.
+    pub fn reserve(&mut self, additional: usize) -> Result<()> {
+        let required = self.buf.len().checked_add(additional).ok_or(CapacityOverflow)?;
+        if required > self.buf.capacity() { self.reallocate(required) } else { Ok(()) }
+    }
+
+    /// Releases the capacity that is not used by initialized elements.
+    pub fn shrink_to_fit(&mut self) -> Result<()> {
+        self.reallocate(self.buf.len())
+    }
+
+    /// Changes the allocation to hold exactly `capacity` elements, dropping
+    /// the elements that do not fit. A zero capacity frees the allocation.
+    ///
+    /// If the allocator fails, the previous allocation is kept, so the
+    /// layout used to free it later still matches the one it was allocated
+    /// with.
+    pub fn reallocate(&mut self, capacity: usize) -> Result<()> {
+        self.buf.truncate(capacity);
+        if capacity == self.buf.capacity() {
+            return Ok(());
+        }
+        let layout = Layout::array::<T>(capacity).map_err(|_| CapacityOverflow)?;
+        log::trace!("reallocating {} -> {capacity} elements of {layout:?}", self.buf.capacity());
+
+        let ptr = match self.buf.current_memory() {
+            None => self.alloc.allocate(layout),
+            Some((ptr, old_layout)) if capacity == 0 => {
+                // SAFETY: `ptr` was allocated by `self.alloc` with
+                // `old_layout`, and no element is left in it.
+                unsafe {
+                    self.alloc.deallocate(ptr, old_layout);
+                    self.buf.set_buffer(NonNull::dangling(), 0);
+                }
+                return Ok(());
+            }
+            // SAFETY: `ptr` was allocated by `self.alloc` with `old_layout`,
+            // and the new layout is larger or smaller as required.
+            Some((ptr, old_layout)) if layout.size() > old_layout.size() => unsafe {
+                self.alloc.grow(ptr, old_layout, layout)
+            },
+            Some((ptr, old_layout)) => unsafe { self.alloc.shrink(ptr, old_layout, layout) },
+        }
+        .map_err(|_| AllocError { layout, non_exhaustive: () })?;
+
+        // SAFETY: the new allocation holds `capacity` elements, at least the
+        // initialized ones, which the allocator moved if needed.
+        unsafe { self.buf.set_buffer(ptr.cast(), capacity) };
+        Ok(())
+    }
 }
 
 impl<T, A: Allocator> RawMem for Alloc<T, A> {
     type Item = T;
 
     fn allocated(&self) -> &[Self::Item] {
-        unsafe { self.buf.as_slice() }
+        self.buf.as_slice()
     }
 
     fn allocated_mut(&mut self) -> &mut [Self::Item] {
-        unsafe { self.buf.as_slice_mut() }
+        self.buf.as_slice_mut()
     }
 
     unsafe fn grow(
@@ -50,55 +119,24 @@ impl<T, A: Allocator> RawMem for Alloc<T, A> {
         addition: usize,
         fill: impl FnOnce(usize, (&mut [T], &mut [MaybeUninit<T>])),
     ) -> Result<&mut [T]> {
-        unsafe {
-            let cap = self.buf.cap().checked_add(addition).ok_or(CapacityOverflow)?;
-            let new_layout = Layout::array::<T>(cap).map_err(|_| CapacityOverflow)?;
-
-            let ptr = if let Some((ptr, old_layout)) = self.buf.current_memory() {
-                self.alloc.grow(ptr, old_layout, new_layout)
-            } else {
-                self.alloc.allocate(new_layout)
-            }
-            .map_err(|_| AllocError { layout: new_layout, non_exhaustive: () })?
-            .cast();
-
-            // allocator always provide uninit memory
-            Ok(self.buf.handle_fill((ptr, cap), 0, fill))
-        }
+        self.reserve(addition)?;
+        // SAFETY: the capacity was reserved above, allocators always provide
+        // uninitialized memory, and the caller initializes it with `fill`.
+        Ok(unsafe { self.buf.fill_tail(addition, 0, fill) })
     }
 
-    fn shrink(&mut self, cap: usize) -> Result<()> {
-        let cap = self.buf.cap().checked_sub(cap).expect("Tried to shrink to a larger capacity");
-
-        let Some((ptr, layout)) = self.buf.current_memory() else {
-            return Ok(());
-        };
-        self.buf.shrink_to(cap);
-
-        let ptr = unsafe {
-            // `Layout::array` cannot overflow here because it would have
-            // overflowed earlier when capacity was larger.
-            let new_size = mem::size_of::<T>().unchecked_mul(cap);
-            let new_layout = Layout::from_size_align_unchecked(new_size, layout.align());
-            self.alloc
-                .shrink(ptr, layout, new_layout)
-                .map_err(|_| AllocError { layout: new_layout, non_exhaustive: () })?
-        };
-
-        #[allow(clippy::unit_arg)] // it is allows shortest return `Ok(())`
-        Ok({
-            self.buf.set_ptr(ptr);
-        })
+    fn shrink(&mut self, count: usize) -> Result<()> {
+        let len = utils::shrunk_len(self.buf.len(), count);
+        self.reallocate(len)
     }
 }
 
 impl<T, A: Allocator> Drop for Alloc<T, A> {
     fn drop(&mut self) {
-        unsafe {
-            if let Some((ptr, layout)) = self.buf.current_memory() {
-                ptr::drop_in_place(self.buf.as_slice_mut());
-                self.alloc.deallocate(ptr, layout);
-            }
+        self.buf.truncate(0);
+        if let Some((ptr, layout)) = self.buf.current_memory() {
+            // SAFETY: `ptr` was allocated by `self.alloc` with `layout`.
+            unsafe { self.alloc.deallocate(ptr, layout) };
         }
     }
 }
