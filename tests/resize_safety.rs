@@ -74,7 +74,9 @@ fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
         let file = tempfile::tempfile()?;
         file.set_len(4096)?;
         // Another live view of the same file makes truncation fail on Windows.
-        let blocker = unsafe { memmap2::MmapOptions::new().map(&file)? };
+        let blocker = unsafe {
+            <platform_mem::DefaultMapper as platform_mem::Mapper>::map_file(&file, 4096)?
+        };
         (file, blocker)
     };
 

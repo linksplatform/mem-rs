@@ -2,7 +2,7 @@
 
 use {
     platform_mem::{
-        ArrayMem, Error, InlineMem, RawMem, Result, SliceMem, VirtualArray, VirtualSlots,
+        ArrayMem, Error, InlineMem, RawMem, Result, SliceMem, View, VirtualArray, VirtualSlots,
     },
     std::{
         mem::MaybeUninit,
@@ -102,7 +102,7 @@ fn virtual_slots_hold_many_pages() -> Result<()> {
     let mut mem = VirtualArray::new(VirtualSlots::<u64>::new(100_000)?);
     mem.grow_with(100_000, || 1)?;
     assert_eq!(mem.iter().sum::<u64>(), 100_000);
-    assert!(mem.slots().view().len() >= 800_000);
+    assert!(mem.slots().view().is_some_and(|view| view.len() >= 800_000));
     Ok(())
 }
 

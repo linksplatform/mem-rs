@@ -2,8 +2,13 @@
 //! system instead of the allocator.
 
 use {
-    crate::{RawMem, RawPlace, Resizable, Result, array_mem::Slots, capacity, resizable, utils},
-    memmap2::{MmapMut, MmapOptions},
+    crate::{
+        RawMem, RawPlace, Resizable, Result,
+        array_mem::Slots,
+        capacity,
+        map::{DefaultMapper, Mapper, View},
+        resizable, utils,
+    },
     std::{
         fmt::{self, Formatter},
         io,
@@ -14,11 +19,24 @@ use {
     },
 };
 
-/// Maps `bytes` of fresh zeroed anonymous memory, aligned to a page.
-pub fn map_anonymous(bytes: usize) -> io::Result<MmapMut> {
-    let mmap = MmapOptions::new().len(bytes).map_anon()?;
-    log::trace!("mapped {bytes} anonymous bytes at {:?}", mmap.as_ptr());
-    Ok(mmap)
+/// Maps `bytes` of fresh zeroed anonymous memory with `M`, aligned to a
+/// page, or nothing for zero bytes.
+pub fn map_anonymous<M: Mapper>(bytes: usize) -> io::Result<Option<M::View>> {
+    if bytes == 0 {
+        return Ok(None);
+    }
+    let view = M::map_anon(bytes);
+    match &view {
+        Ok(view) => log::trace!("mapped {bytes} anonymous bytes by {} at {view:?}", M::NAME),
+        Err(error) => log::warn!("failed to map {bytes} anonymous bytes by {}: {error}", M::NAME),
+    }
+    view.map(Some)
+}
+
+/// The start of `view` as `T`, or a dangling pointer aligned for `T` without
+/// a view.
+pub fn view_ptr<T, V: View>(view: Option<&mut V>) -> NonNull<T> {
+    view.and_then(|view| NonNull::new(view.as_mut_ptr().cast())).unwrap_or(NonNull::dangling())
 }
 
 /// Growable memory in anonymous virtual memory pages, the
@@ -27,7 +45,7 @@ pub fn map_anonymous(bytes: usize) -> io::Result<MmapMut> {
 /// The capacity is always a whole number of pages, and growth at least
 /// doubles it, so pushing elements one by one stays amortized O(1).
 /// Shrinking keeps the capacity; [`shrink_to_fit`](Resizable::shrink_to_fit)
-/// releases it.
+/// releases it. `M` chooses the [`Mapper`] backend.
 ///
 /// ```
 /// use platform_mem::{RawMem, Resizable, VirtualMem};
@@ -40,20 +58,28 @@ pub fn map_anonymous(bytes: usize) -> io::Result<MmapMut> {
 /// ```
 #[doc(alias = "VirtualResizableDirectMemory")]
 #[doc(alias = "AnonymousMem")]
-pub struct VirtualMem<T> {
+pub struct VirtualMem<T, M: Mapper = DefaultMapper> {
     buf: RawPlace<T>,
-    mmap: Option<MmapMut>,
+    mmap: Option<M::View>,
 }
 
 impl<T> VirtualMem<T> {
-    /// An empty memory that maps nothing until it grows.
+    /// An empty memory mapped by the [`DefaultMapper`], which maps nothing
+    /// until it grows.
     pub const fn new() -> Self {
+        Self::with_mapper()
+    }
+}
+
+impl<T, M: Mapper> VirtualMem<T, M> {
+    /// An empty memory mapped by `M`, which maps nothing until it grows.
+    pub const fn with_mapper() -> Self {
         Self { buf: RawPlace::dangling(), mmap: None }
     }
 
     /// An empty memory with room for at least `capacity` elements.
     pub fn with_capacity(capacity: usize) -> Result<Self> {
-        let mut mem = Self::new();
+        let mut mem = Self::with_mapper();
         mem.remap(capacity)?;
         Ok(mem)
     }
@@ -64,7 +90,7 @@ impl<T> VirtualMem<T> {
     }
 
     /// The current mapping, if anything is mapped.
-    pub const fn view(&self) -> Option<&MmapMut> {
+    pub const fn view(&self) -> Option<&M::View> {
         self.mmap.as_ref()
     }
 
@@ -86,22 +112,17 @@ impl<T> VirtualMem<T> {
             return Ok(());
         }
         log::trace!("remapping {} -> {capacity} elements", self.buf.capacity());
-        if capacity == 0 {
-            self.mmap = None;
-            // SAFETY: no element is left.
-            unsafe { self.buf.set_buffer(NonNull::dangling(), 0) };
-            return Ok(());
-        }
-        let mut mmap = map_anonymous(capacity::bytes_of::<T>(capacity)?)?;
-        let ptr = NonNull::from(&mut mmap[..]).cast::<T>();
+        let mut mmap = map_anonymous::<M>(capacity::bytes_of::<T>(capacity)?)?;
+        let ptr = view_ptr::<T, _>(mmap.as_mut());
         // SAFETY: the new mapping is page-aligned, has room for `capacity`
         // elements and does not overlap the old one. The elements are moved,
-        // and the old mapping is unmapped without dropping them.
+        // and the old mapping is unmapped without dropping them. Without a
+        // mapping the capacity and the length are zero.
         unsafe {
             ptr::copy_nonoverlapping(self.buf.as_non_null().as_ptr(), ptr.as_ptr(), self.buf.len());
             self.buf.set_buffer(ptr, capacity);
         }
-        self.mmap = Some(mmap);
+        self.mmap = mmap;
         Ok(())
     }
 }
@@ -112,7 +133,7 @@ impl<T> Default for VirtualMem<T> {
     }
 }
 
-impl<T> RawMem for VirtualMem<T> {
+impl<T, M: Mapper> RawMem for VirtualMem<T, M> {
     type Item = T;
 
     fn allocated(&self) -> &[T] {
@@ -144,7 +165,7 @@ impl<T> RawMem for VirtualMem<T> {
     }
 }
 
-impl<T> Resizable for VirtualMem<T> {
+impl<T, M: Mapper> Resizable for VirtualMem<T, M> {
     fn capacity(&self) -> usize {
         self.buf.capacity()
     }
@@ -155,15 +176,18 @@ impl<T> Resizable for VirtualMem<T> {
     }
 }
 
-impl<T> Drop for VirtualMem<T> {
+impl<T, M: Mapper> Drop for VirtualMem<T, M> {
     fn drop(&mut self) {
         self.buf.truncate(0);
     }
 }
 
-impl<T> fmt::Debug for VirtualMem<T> {
+impl<T, M: Mapper> fmt::Debug for VirtualMem<T, M> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        utils::debug_mem(f, &self.buf, "VirtualMem")?.field("mmap", &self.mmap).finish()
+        utils::debug_mem(f, &self.buf, "VirtualMem")?
+            .field("mapper", &M::NAME)
+            .field("mmap", &self.mmap)
+            .finish()
     }
 }
 
@@ -178,54 +202,71 @@ impl<T> fmt::Debug for VirtualMem<T> {
 /// assert_eq!(mem.iter().sum::<u32>(), 1000);
 /// # Ok::<_, platform_mem::Error>(())
 /// ```
-pub struct VirtualSlots<T> {
-    mmap: MmapMut,
+pub struct VirtualSlots<T, M: Mapper = DefaultMapper> {
+    mmap: Option<M::View>,
     len: usize,
     _marker: PhantomData<T>,
 }
 
 impl<T> VirtualSlots<T> {
-    /// Maps `len` slots.
+    /// Maps `len` slots with the [`DefaultMapper`].
     pub fn new(len: usize) -> Result<Self> {
+        Self::with_mapper(len)
+    }
+}
+
+impl<T, M: Mapper> VirtualSlots<T, M> {
+    /// Maps `len` slots with `M`.
+    pub fn with_mapper(len: usize) -> Result<Self> {
         const {
             assert!(
                 mem::align_of::<T>() <= capacity::MIN_PAGE_SIZE,
                 "pages are not aligned enough for this type"
             );
         };
-        let mmap = map_anonymous(capacity::bytes_of::<T>(len)?)?;
+        let mmap = map_anonymous::<M>(capacity::bytes_of::<T>(len)?)?;
         Ok(Self { mmap, len, _marker: PhantomData })
     }
 
-    /// The mapping that holds the slots.
-    pub const fn view(&self) -> &MmapMut {
-        &self.mmap
+    /// The mapping that holds the slots, if there is any slot.
+    pub const fn view(&self) -> Option<&M::View> {
+        self.mmap.as_ref()
     }
 }
 
 // SAFETY: the mapping never moves or changes its length, and it is
-// page-aligned with room for `len` elements.
-unsafe impl<T> Slots<T> for VirtualSlots<T> {
+// page-aligned with room for `len` elements. Without a mapping, `len` is
+// zero and the dangling pointer is aligned for any page-aligned `T`.
+unsafe impl<T, M: Mapper> Slots<T> for VirtualSlots<T, M> {
     fn slots(&self) -> &[MaybeUninit<T>] {
-        // SAFETY: see above; a zero-length mapping is still aligned.
-        unsafe { slice::from_raw_parts(self.mmap.as_ptr().cast(), self.len) }
+        let ptr = self
+            .mmap
+            .as_ref()
+            .map_or(NonNull::<T>::dangling().as_ptr().cast_const().cast(), View::as_ptr);
+        // SAFETY: see above.
+        unsafe { slice::from_raw_parts(ptr.cast(), self.len) }
     }
 
     fn slots_mut(&mut self) -> &mut [MaybeUninit<T>] {
+        let ptr = view_ptr::<MaybeUninit<T>, _>(self.mmap.as_mut());
         // SAFETY: see above.
-        unsafe { slice::from_raw_parts_mut(self.mmap.as_mut_ptr().cast(), self.len) }
+        unsafe { slice::from_raw_parts_mut(ptr.as_ptr(), self.len) }
     }
 }
 
-impl<T> fmt::Debug for VirtualSlots<T> {
+impl<T, M: Mapper> fmt::Debug for VirtualSlots<T, M> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VirtualSlots").field("mmap", &self.mmap).field("len", &self.len).finish()
+        f.debug_struct("VirtualSlots")
+            .field("mapper", &M::NAME)
+            .field("mmap", &self.mmap)
+            .field("len", &self.len)
+            .finish()
     }
 }
 
 /// [`ArrayMem`](crate::ArrayMem) in anonymous virtual memory pages.
-pub type VirtualArray<T> = crate::ArrayMem<T, VirtualSlots<T>>;
+pub type VirtualArray<T, M = DefaultMapper> = crate::ArrayMem<T, VirtualSlots<T, M>>;
 
 crate::impl_slice_access! {
-    impl[T] for VirtualMem<T> => T;
+    impl[T, M: Mapper] for VirtualMem<T, M> => T;
 }

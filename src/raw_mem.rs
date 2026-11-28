@@ -430,6 +430,13 @@ pub unsafe trait ErasedMem {
         fill: &mut dyn FillFn<Self::Item>,
     ) -> Result<&mut [Self::Item]>;
 
+    /// Grows by `cap` zeroed elements (type-erased); see
+    /// [`RawMem::grow_zeroed`].
+    ///
+    /// # Safety
+    /// See [`RawMem::grow_zeroed`].
+    unsafe fn erased_grow_zeroed(&mut self, cap: usize) -> Result<&mut [Self::Item]>;
+
     /// Removes the last `count` elements (type-erased).
     fn erased_shrink(&mut self, count: usize) -> Result<()>;
 
@@ -459,6 +466,10 @@ macro_rules! impl_erased {
             ) -> Result<&mut [Self::Item]> { unsafe {
                 (**self).erased_grow(cap, &mut CallOnce::new(fill))
             }}
+
+            unsafe fn grow_zeroed(&mut self, cap: usize) -> Result<&mut [Self::Item]> {
+                unsafe { (**self).erased_grow_zeroed(cap) }
+            }
 
             fn shrink(&mut self, count: usize) -> Result<()> {
                 (**self).erased_shrink(count)
@@ -494,6 +505,10 @@ unsafe impl<All: RawMem + ?Sized> ErasedMem for All {
         fill: &mut dyn FillFn<Self::Item>,
     ) -> Result<&mut [Self::Item]> {
         unsafe { self.grow(cap, |inited, slices| fill.call(inited, slices)) }
+    }
+
+    unsafe fn erased_grow_zeroed(&mut self, cap: usize) -> Result<&mut [Self::Item]> {
+        unsafe { self.grow_zeroed(cap) }
     }
 
     fn erased_shrink(&mut self, count: usize) -> Result<()> {

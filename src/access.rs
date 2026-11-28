@@ -99,8 +99,8 @@ macro_rules! impl_slice_access {
 
 impl_slice_access! {
     impl[T, A: allocator_api2::alloc::Allocator] for crate::Alloc<T, A> => T;
-    impl[T] for crate::FileMapped<T> => T;
+    impl[T, M: crate::map::Mapper] for crate::FileMapped<T, M> => T;
     impl[T] for crate::Global<T> => T;
     impl[T] for crate::System<T> => T;
-    impl[T] for crate::TempFile<T> => T;
+    impl[T, M: crate::map::Mapper] for crate::TempFile<T, M> => T;
 }

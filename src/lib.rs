@@ -103,7 +103,8 @@ mod alloc;
 pub mod array_mem;
 pub mod capacity;
 pub mod file_array;
-mod file_mapped;
+pub mod file_mapped;
+pub mod map;
 /// Core trait definitions, error types, and `MaybeUninit` helpers.
 pub mod raw_mem;
 pub mod raw_place;
@@ -124,7 +125,8 @@ pub use {
     alloc::Alloc,
     array_mem::{ArrayMem, InlineMem, SliceMem, Slots},
     file_array::FileArray,
-    file_mapped::FileMapped,
+    file_mapped::{FileMapped, Flusher, MappedFile},
+    map::{DefaultMapper, Mapper, View},
     raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
     raw_place::RawPlace,
     resizable::Resizable,
@@ -139,13 +141,33 @@ fn _assertion() {
     fn assert_sync_send<T: Sync + Send>() {}
 
     assert_sync_send::<FileMapped<()>>();
+    assert_sync_send::<FileMapped<(), map::Native>>();
+    assert_sync_send::<TempFile<()>>();
+    assert_sync_send::<Flusher<map::NativeView>>();
     assert_sync_send::<Alloc<(), allocator_api2::alloc::Global>>();
+    assert_sync_send::<Global<()>>();
+    assert_sync_send::<System<()>>();
+    assert_sync_send::<VirtualMem<()>>();
+    assert_sync_send::<VirtualMem<(), map::Native>>();
+    assert_sync_send::<VirtualArray<()>>();
+    assert_sync_send::<InlineMem<(), 1>>();
+    assert_sync_send::<FileArray<()>>();
+    assert_sync_send::<Segmented<Global<()>, fn(usize) -> Result<Global<()>>>>();
 }
 
+/// Defines a newtype memory that forwards [`RawMem`] and [`Resizable`] to
+/// the memory it wraps. Each item reads
+/// `Name<T, Extra: Bound = Default, ...>(Inner) { inherent items }`, where
+/// the inherent items belong to `Name<T>` with the defaults.
 macro_rules! delegate_memory {
-    ($($(#[$attr:meta])* $me:ident<$param:ident>($inner:ty) { $($body:tt)* } )*) => {$(
+    ($(
+        $(#[$attr:meta])*
+        $me:ident<$param:ident $(, $extra:ident: $bound:path = $default:ty)*>($inner:ty) {
+            $($body:tt)*
+        }
+    )*) => {$(
         $(#[$attr])*
-        pub struct $me<$param>(
+        pub struct $me<$param $(, $extra: $bound = $default)*>(
             /// The backend this type delegates to.
             pub $inner,
         );
@@ -160,7 +182,7 @@ macro_rules! delegate_memory {
                 fmt::{self, Formatter},
             };
 
-            impl<$param> RawMem for $me<$param> {
+            impl<$param $(, $extra: $bound)*> RawMem for $me<$param $(, $extra)*> {
                 type Item = $param;
 
                 fn allocated(&self) -> &[Self::Item] {
@@ -179,6 +201,10 @@ macro_rules! delegate_memory {
                     self.0.grow(addition, fill)
                 }}
 
+                unsafe fn grow_zeroed(&mut self, addition: usize) -> Result<&mut [Self::Item]> {
+                    unsafe { self.0.grow_zeroed(addition) }
+                }
+
                 fn shrink(&mut self, count: usize) -> Result<()> {
                     self.0.shrink(count)
                 }
@@ -188,7 +214,7 @@ macro_rules! delegate_memory {
                 }
             }
 
-            impl<$param> Resizable for $me<$param> {
+            impl<$param $(, $extra: $bound)*> Resizable for $me<$param $(, $extra)*> {
                 fn capacity(&self) -> usize {
                     self.0.capacity()
                 }
@@ -198,7 +224,7 @@ macro_rules! delegate_memory {
                 }
             }
 
-            impl<T> fmt::Debug for $me<$param> {
+            impl<$param $(, $extra: $bound)*> fmt::Debug for $me<$param $(, $extra)*> {
                 fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
                     f.debug_tuple(stringify!($me)).field(&self.0).finish()
                 }
@@ -243,32 +269,51 @@ delegate_memory! {
     /// Temporary file-backed memory-mapped storage.
     ///
     /// Data is stored in an anonymous temporary file that is automatically
-    /// cleaned up when the `TempFile` is dropped.
-    TempFile<T>(FileMapped<T>) {
+    /// cleaned up when the `TempFile` is dropped. `M` chooses the
+    /// [`Mapper`] backend.
+    TempFile<T, M: Mapper = DefaultMapper>(FileMapped<T, M>) {
         /// Creates a new temporary file-backed memory.
         pub fn new() -> io::Result<Self> {
-            Self::from_temp(tempfile::tempfile())
+            Self::with_mapper()
         }
 
         /// Creates a new temporary file-backed memory in the specified directory.
         pub fn new_in<P: AsRef<Path>>(path: P) -> io::Result<Self> {
-            Self::from_temp(tempfile::tempfile_in(path))
+            Self::with_mapper_in(path)
         }
+    }
+}
 
-        /// Wraps an already created temporary file.
-        pub fn from_temp(file: io::Result<File>) -> io::Result<Self> {
-            file.and_then(FileMapped::new).map(Self)
-        }
+impl<T, M: Mapper> TempFile<T, M> {
+    /// Creates a new temporary file-backed memory mapped by `M`.
+    pub fn with_mapper() -> io::Result<Self> {
+        Self::from_temp(tempfile::tempfile())
+    }
 
-        /// See [`FileMapped::sync`].
-        pub fn sync(&self) -> io::Result<()> {
-            self.0.sync()
-        }
+    /// Creates a new temporary file-backed memory mapped by `M` in the
+    /// specified directory.
+    pub fn with_mapper_in<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        Self::from_temp(tempfile::tempfile_in(path))
+    }
 
-        /// See [`FileMapped::close`].
-        pub fn close(self) -> io::Result<()> {
-            self.0.close()
-        }
+    /// Wraps an already created temporary file.
+    pub fn from_temp(file: io::Result<File>) -> io::Result<Self> {
+        file.and_then(FileMapped::with_mapper).map(Self)
+    }
+
+    /// See [`FileMapped::sync`].
+    pub fn sync(&self) -> io::Result<()> {
+        self.0.sync()
+    }
+
+    /// See [`FileMapped::flusher`].
+    pub fn flusher(&self) -> Flusher<M::View> {
+        self.0.flusher()
+    }
+
+    /// See [`FileMapped::close`].
+    pub fn close(self) -> io::Result<()> {
+        self.0.close()
     }
 }
 
