@@ -226,3 +226,50 @@ async fn spawn_io_thread_is_reusable() {
     done.await.unwrap();
     thread.join().unwrap();
 }
+
+#[tokio::test]
+async fn async_file_mem_opens_syncs_and_flushes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("open.bin");
+    {
+        let mut mem = AsyncFileMem::<u64>::from_path(&path).unwrap();
+        mem.grow_filled(3, 7).await.unwrap();
+        mem.set(1, 8).await.unwrap();
+        mem.flush().await.unwrap();
+        mem.sync().await.unwrap();
+        let flusher = mem.flusher().await.unwrap();
+        assert!(flusher.is_alive());
+        flusher.flush().unwrap();
+        mem.shutdown().await.unwrap();
+        // The memory is gone with its thread.
+        assert!(!flusher.is_alive());
+        assert!(flusher.sync().is_err());
+    }
+    // `open` adopts every stored element: the written ones, then zeros up
+    // to the end of the page.
+    let mem = AsyncFileMem::<u64>::open(&path).unwrap();
+    assert_eq!(mem.read_slice(0, 4).await.unwrap(), [7, 8, 7, 0]);
+    assert_eq!(mem.len().await.unwrap() * 8 % 4096, 0);
+}
+
+#[tokio::test]
+async fn async_file_mem_works_with_every_mapper() {
+    async fn round_trip<M: platform_mem::map::Mapper>() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(M::NAME);
+        let mut mem = AsyncFileMem::<u32, M>::from_path(&path).unwrap();
+        mem.grow_filled(10, 3).await.unwrap();
+        mem.sync().await.unwrap();
+        assert_eq!(mem.with(|mem| mem.stored_len()).await.unwrap(), 10);
+        mem.shutdown().await.unwrap();
+        // The file is a whole number of pages long.
+        assert_eq!(std::fs::metadata(&path).unwrap().len() % 4096, 0);
+        let mem = AsyncFileMem::<u32, M>::open(&path).unwrap();
+        assert_eq!(mem.read_slice(0, 11).await.unwrap(), [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0]);
+    }
+    round_trip::<platform_mem::map::Native>().await;
+    #[cfg(feature = "memmap2")]
+    round_trip::<platform_mem::map::Memmap2>().await;
+    #[cfg(feature = "mmap-rs")]
+    round_trip::<platform_mem::map::MmapRs>().await;
+}
