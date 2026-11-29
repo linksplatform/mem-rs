@@ -75,15 +75,12 @@ impl<T> RawPlace<T> {
     /// The pointer and layout of the whole buffer, or `None` while the
     /// capacity is zero and nothing is allocated.
     pub fn current_memory(&self) -> Option<(NonNull<u8>, Layout)> {
-        // Rust types always have a size that is a multiple of their
-        // alignment, so the layout below cannot be invalid.
-        const { assert!(mem::size_of::<T>().is_multiple_of(mem::align_of::<T>())) };
-
         if self.cap == 0 {
             return None;
         }
-        // SAFETY: the layout was valid when the buffer of `cap` elements was
-        // created, so it cannot overflow now.
+        // SAFETY: a Rust type's size is a multiple of its alignment, so no
+        // extra padding is needed. The layout was valid when the buffer of
+        // `cap` elements was created, so the size fits in `isize`.
         let layout = unsafe {
             Layout::from_size_align_unchecked(
                 mem::size_of::<T>().unchecked_mul(self.cap),
