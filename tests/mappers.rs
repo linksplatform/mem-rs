@@ -217,8 +217,7 @@ fn interchangeable<A: Mapper, B: Mapper>() -> Result<()> {
     let mem = FileMapped::<u32, B>::with_mapper(reopened)?;
     let mut mem = mem;
     mem.adopt_stored()?;
-    assert!(mem.len() >= 3_000);
-    assert_eq!(mem[..3_000], [0xC0FFEE; 3_000]);
+    assert_eq!(mem[..], [0xC0FFEE; 3_000]);
     Ok(())
 }
 
@@ -231,9 +230,10 @@ fn file_follows_the_capacity<M: Mapper>() -> Result<()> {
     let mut mem = FileMapped::<u8, M>::with_mapper(tempfile::tempfile()?)?;
     mem.grow_filled(10_000, 1)?;
     mem.shrink(10_000)?;
-    assert_eq!(file_of(&mem).metadata()?.len(), 0);
+    let minimum = platform_mem::capacity::page_size() as u64;
+    assert_eq!(file_of(&mem).metadata()?.len(), minimum);
     mem.grow_filled(5, 1)?;
-    assert!(file_of(&mem).metadata()?.len() >= 5);
+    assert_eq!(file_of(&mem).metadata()?.len(), minimum);
     Ok(())
 }
 

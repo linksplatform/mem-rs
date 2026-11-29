@@ -2,10 +2,10 @@
 //! close, and manual remapping.
 
 use {
-    platform_mem::{FileMapped, RawMem, Result, TempFile},
+    platform_mem::{Error, FileMapped, RawMem, Resizable, Result, TempFile, View, capacity},
     std::{
         fs,
-        io::{Read, Seek, SeekFrom, Write},
+        io::{self, Read, Seek, SeekFrom, Write},
     },
 };
 
@@ -42,7 +42,72 @@ fn sync_and_close_persist_elements() -> Result<()> {
 
     mem[1] = 50;
     mem.close()?;
+    assert_eq!(observer.metadata()?.len(), 24);
     assert_eq!(read_u64s(&mut observer, 3)?, [4, 50, 6]);
+    Ok(())
+}
+
+#[test]
+fn drop_trims_spare_pages_and_open_reconstructs_the_exact_length() -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    let page = capacity::page_size();
+    let count = page / 8 + 1;
+    {
+        let mut mem = FileMapped::<u64>::from_path(&path)?;
+        mem.grow_filled(count, 42)?;
+        mem[count - 1] = 0;
+        assert_eq!(fs::metadata(&path)?.len(), (2 * page) as u64);
+        mem.set_capacity(count + page)?;
+    }
+    assert_eq!(fs::metadata(&path)?.len(), (count * 8) as u64);
+    let mem = FileMapped::<u64>::open(&path)?;
+    assert_eq!(mem.len(), count);
+    assert_eq!(mem[..count - 1], vec![42; count - 1]);
+    assert_eq!(mem[count - 1], 0);
+    Ok(())
+}
+
+#[test]
+fn closing_a_partial_view_preserves_unadopted_bytes() -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    let data = [4_u64, 5, 6].map(u64::to_ne_bytes).concat();
+    fs::write(&path, &data)?;
+    let mut mem = FileMapped::<u64>::from_path(&path)?;
+    assert_eq!(mem.grow_filled(1, 0)?, [4]);
+    mem.close()?;
+    assert_eq!(fs::read(&path)?, data);
+    Ok(())
+}
+
+#[test]
+fn typed_adoption_rejects_partial_elements_without_changing_the_file() -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    let mut data = [4_u64, 5, 6].map(u64::to_ne_bytes).concat();
+    data.extend([0xA5, 0x5A]);
+    fs::write(&path, &data)?;
+    assert!(matches!(FileMapped::<u64>::open(&path), Err(Error::System(error))
+        if error.kind() == io::ErrorKind::InvalidData));
+    assert_eq!(fs::read(&path)?, data);
+
+    let mut mem = FileMapped::<u64>::from_path(&path)?;
+    assert!(matches!(mem.adopt_stored(), Err(Error::System(error))
+        if error.kind() == io::ErrorKind::InvalidData));
+    drop(mem);
+    assert_eq!(fs::read(&path)?, data);
+    Ok(())
+}
+
+#[test]
+fn close_cannot_truncate_under_an_owned_view() -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    let mut mem = FileMapped::<u8>::from_path(&path)?;
+    let page = capacity::page_size();
+    mem.set_capacity(2 * page)?;
+    mem.grow_filled(3, 42)?;
+    let view = mem.map((2 * page) as u64)?.unwrap();
+    assert!(mem.close().is_err());
+    assert_eq!(fs::metadata(&path)?.len(), (2 * page) as u64);
+    assert_eq!(View::as_slice(&view)[page], 0);
     Ok(())
 }
 

@@ -99,6 +99,7 @@ fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
             return Err(std::io::Error::last_os_error().into());
         }
         let file = unsafe { File::from_raw_fd(fd) };
+        file.set_len(2 * platform_mem::capacity::page_size() as u64)?;
         assert_eq!(
             unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK) },
             0
@@ -108,17 +109,18 @@ fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
     #[cfg(windows)]
     let (file, blocker) = {
         let file = tempfile::tempfile()?;
-        file.set_len(4096)?;
+        let bytes = 2 * platform_mem::capacity::page_size();
+        file.set_len(bytes as u64)?;
         // Another live view of the same file makes truncation fail on Windows.
         let blocker = unsafe {
-            <platform_mem::DefaultMapper as platform_mem::Mapper>::map_file(&file, 4096)?
+            <platform_mem::DefaultMapper as platform_mem::Mapper>::map_file(&file, bytes)?
         };
         (file, blocker)
     };
 
     let mut mem = FileMapped::<u64>::new(file)?;
     mem.grow_filled(4, 42)?;
-    // The Windows file is pre-sized, so its prefix is adopted as initialized.
+    // The file is pre-sized, so its prefix is adopted as initialized.
     mem.allocated_mut().copy_from_slice(&[42; 4]);
 
     assert!(matches!(mem.shrink(2), Err(platform_mem::Error::System(_))));
@@ -133,19 +135,23 @@ fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
 }
 
 #[test]
-fn shrink_to_empty_truncates_and_can_grow_again() -> Result<()> {
+fn shrink_to_empty_keeps_a_working_page_and_can_grow_again() -> Result<()> {
     let file = tempfile::tempfile()?;
     let observer = file.try_clone()?;
     let mut mem = FileMapped::new(file)?;
     mem.grow_with(1024, || Value(42))?;
     mem.shrink(1023)?;
-    assert_eq!(observer.metadata()?.len(), size_of::<Value>() as u64);
+    let minimum = platform_mem::capacity::page_size() as u64;
+    assert_eq!(observer.metadata()?.len(), minimum);
     assert_eq!(mem.allocated()[0].0, 42);
 
     mem.shrink(1)?;
     assert!(mem.allocated().is_empty());
-    assert_eq!(observer.metadata()?.len(), 0);
+    assert_eq!(observer.metadata()?.len(), minimum);
     assert_eq!(mem.grow_with(2, || Value(19))?[0].0, 19);
+    mem.shrink(2)?;
+    mem.close()?;
+    assert_eq!(observer.metadata()?.len(), 0);
     Ok(())
 }
 

@@ -193,8 +193,8 @@ impl<V> fmt::Debug for Flusher<V> {
 ///
 /// `M` chooses the [`Mapper`] backend; see [`map`](crate::map).
 ///
-/// The file is guaranteed to be at least [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE)
-/// bytes long to satisfy OS-level mmap requirements.
+/// Normal growth and reservation round the backing file up to whole pages.
+/// Closing trims that reservation to the stored byte length.
 ///
 /// Growth through [`grow_filled`](RawMem::grow_filled),
 /// [`grow_zeroed`](RawMem::grow_zeroed), or [`grow_with`](RawMem::grow_with)
@@ -223,6 +223,9 @@ pub struct FileMapped<T, M: Mapper = DefaultMapper> {
     // An exposed handle can outlive the current mapping, so truncation does
     // not reset this bound. A file handle can write anywhere.
     external_write_end: AtomicUsize,
+    // `map()` returns an owned view that may outlive this FileMapped.
+    external_view_end: AtomicUsize,
+    closed: bool,
 }
 
 impl<T> FileMapped<T> {
@@ -241,10 +244,10 @@ impl<T> FileMapped<T> {
     /// Opens (or creates) a file at `path` and adopts its stored elements;
     /// see [`adopt_stored`](Self::adopt_stored).
     ///
-    /// Reopening adopts all complete elements within the file length, which
-    /// can include minimum-size padding or reserved space. Store the length
-    /// separately, as Doublets does in its header, to know how many elements
-    /// are in use.
+    /// The file length gives the number of native-layout elements. A file that
+    /// ends in a partial element is rejected with `InvalidData`. Whole elements
+    /// in an older page-padded file are still counted, because its padding is
+    /// indistinguishable from data.
     ///
     /// ```
     /// use platform_mem::{FileMapped, RawMem};
@@ -255,8 +258,7 @@ impl<T> FileMapped<T> {
     ///
     /// FileMapped::<u64>::from_path(&path)?.grow_from_slice(&[1, 2, 3, 4])?;
     /// let mem = FileMapped::<u64>::open(&path)?;
-    /// assert_eq!(mem[..5], [1, 2, 3, 4, 0]);
-    /// assert_eq!(mem.len() * 8 % 4096, 0);
+    /// assert_eq!(mem[..], [1, 2, 3, 4]);
     /// # Ok::<_, Box<dyn std::error::Error>>(())
     /// ```
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self>
@@ -275,12 +277,27 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// Creates a `FileMapped` from an already-opened file, readable and
     /// writable, mapping it with `M`.
     ///
-    /// If the file is shorter than [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE), it
-    /// is extended. Nothing is mapped until the first growth.
+    /// The working file length is rounded up to at least
+    /// [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE). Nothing is mapped until the
+    /// first growth.
     pub fn with_mapper(file: File) -> io::Result<Self> {
         let stored_bytes = file.metadata()?.len();
-        if stored_bytes < Self::MIN_FILE_SIZE {
-            file.set_len(Self::MIN_FILE_SIZE)?;
+        Self::with_stored_bytes(file, stored_bytes)
+    }
+
+    fn working_file_len(bytes: u64) -> io::Result<u64> {
+        let page = capacity::page_size() as u64;
+        bytes
+            .max(Self::MIN_FILE_SIZE)
+            .div_ceil(page)
+            .checked_mul(page)
+            .ok_or_else(|| io::Error::other(CapacityOverflow))
+    }
+
+    fn with_stored_bytes(file: File, stored_bytes: u64) -> io::Result<Self> {
+        let file_len = Self::working_file_len(stored_bytes)?;
+        if file_len != stored_bytes {
+            file.set_len(file_len)?;
         }
         log::debug!("opened {file:?} holding {stored_bytes} bytes, mapped by {}", M::NAME);
         Ok(Self {
@@ -289,19 +306,30 @@ impl<T, M: Mapper> FileMapped<T, M> {
             stored_bytes,
             dirty_bytes: stored_bytes,
             external_write_end: AtomicUsize::new(0),
+            external_view_end: AtomicUsize::new(0),
+            closed: false,
         })
     }
 
     /// Opens (or creates) a file at `path` and wraps it in a `FileMapped`
     /// mapped with `M`.
     pub fn from_path_with_mapper<P: AsRef<Path>>(path: P) -> io::Result<Self> {
-        File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)
-            .and_then(Self::with_mapper)
+        Self::with_mapper(Self::open_file(path.as_ref())?)
+    }
+
+    fn open_file(path: &Path) -> io::Result<File> {
+        File::options().create(true).truncate(false).read(true).write(true).open(path)
+    }
+
+    fn check_element_boundary(bytes: u64) -> io::Result<()> {
+        let size = mem::size_of::<T>().max(1) as u64;
+        if bytes % size == 0 {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("file length {bytes} ends in a partial {size}-byte element"),
+        ))
     }
 
     /// [`open`](FileMapped::open) with the mapper `M`.
@@ -309,18 +337,22 @@ impl<T, M: Mapper> FileMapped<T, M> {
     where
         T: bytemuck::AnyBitPattern,
     {
-        let mut mem = Self::from_path_with_mapper(path)?;
+        let file = Self::open_file(path.as_ref())?;
+        let stored_bytes = file.metadata()?.len();
+        Self::check_element_boundary(stored_bytes)?;
+        let mut mem = Self::with_stored_bytes(file, stored_bytes)?;
         mem.adopt_stored()?;
         Ok(mem)
     }
 
     /// Grows by every [stored](Self::stored_len) element that is not yet
     /// used, reading them from the file as they are. Plain data accepts any
-    /// bytes, so this needs no `unsafe`.
+    /// bytes, so this needs no `unsafe`. A partial element is an error.
     pub fn adopt_stored(&mut self) -> Result<&mut [T]>
     where
         T: bytemuck::AnyBitPattern,
     {
+        Self::check_element_boundary(self.stored_bytes)?;
         let addition = self.stored_len().saturating_sub(self.buf.len());
         // SAFETY: the tail is stored in the file, and any bytes are a valid `T`.
         unsafe { self.grow_assumed(addition) }
@@ -331,8 +363,10 @@ impl<T, M: Mapper> FileMapped<T, M> {
     ///
     /// # Safety
     /// The file must not be shortened below the mapped region, which would
-    /// make accesses to the mapped elements fault. Writes must respect the
-    /// validity and aliasing rules of the initialized elements.
+    /// make accesses to the mapped elements fault. Any independent mappings
+    /// made through this handle must permit this object's resizes and close.
+    /// Writes must respect the validity and aliasing rules of the initialized
+    /// elements.
     pub unsafe fn file(&self) -> &File {
         self.external_write_end.store(usize::MAX, Ordering::Relaxed);
         &self.mapped.file
@@ -403,28 +437,53 @@ impl<T, M: Mapper> FileMapped<T, M> {
         self.mapped.flush_range(range.start * size, range.len() * size)
     }
 
-    /// Drops the elements, syncs the file and closes it, reporting the errors
-    /// that a drop would ignore.
+    /// Drops the elements, unmaps the view and syncs the file after trimming
+    /// spare capacity. Reports errors that a drop would log.
     pub fn close(mut self) -> io::Result<()> {
+        self.finish_close()
+    }
+
+    fn finish_close(&mut self) -> io::Result<()> {
         self.buf.truncate(0);
-        let result = self.sync();
-        // Nothing is left to sync when `self` is dropped.
         self.buf.forget();
+        self.closed = true;
+        let flushed = self.flush();
         // SAFETY: the elements are forgotten, so nothing uses the view.
         *unsafe { self.mapped.view_mut() } = None;
-        log::debug!("closed {:?}", self.mapped.file);
-        result
+        flushed?;
+
+        let file = &self.mapped.file;
+        let result = if file.metadata()?.len() == self.stored_bytes {
+            Ok(())
+        } else {
+            self.check_external_views(self.stored_bytes)
+                .and_then(|()| file.set_len(self.stored_bytes))
+        };
+        result.and(file.sync_all())?;
+        log::debug!("closed {file:?}");
+        Ok(())
+    }
+
+    fn check_external_views(&self, file_len: u64) -> io::Result<()> {
+        if file_len < self.external_view_end.load(Ordering::Relaxed) as u64 {
+            return Err(io::Error::other("an independent view may still cover the file tail"));
+        }
+        Ok(())
     }
 
     /// Maps the first `bytes` bytes of the file, or nothing for zero bytes.
     /// The current view is not changed; see [`adopt_view`](Self::adopt_view).
     ///
     /// Unless the mapper [extends files](Mapper::EXTENDS_FILE), the file
-    /// must already be that long.
+    /// must already be that long. The returned view can outlive this object,
+    /// so the file cannot be shortened below the largest view returned here.
+    /// Use [`view`](Self::view) to borrow the current mapping without blocking
+    /// truncation on close.
     pub fn map(&self, bytes: u64) -> io::Result<Option<M::View>> {
         let view = self.map_view(bytes)?;
         if let Some(view) = &view {
             self.external_write_end.fetch_max(view.len(), Ordering::Relaxed);
+            self.external_view_end.fetch_max(view.len(), Ordering::Relaxed);
         }
         Ok(view)
     }
@@ -513,10 +572,18 @@ impl<T, M: Mapper> FileMapped<T, M> {
         if cfg!(unix) {
             return self.remap_live(file_len, map_len);
         }
-        if M::EXTENDS_FILE && file_len == self.mapped.file.metadata()?.len().max(map_len) {
-            match self.remap_extending(map_len) {
-                Ok(()) => return Ok(()),
-                Err(error) => log::debug!("falling back to remapping unmapped: {error}"),
+        if M::EXTENDS_FILE {
+            let old_file_len = self.mapped.file.metadata()?.len();
+            if file_len >= old_file_len {
+                let result = if file_len == old_file_len.max(map_len) {
+                    self.remap_extending(map_len)
+                } else {
+                    self.map_view(file_len).and_then(|_| self.remap_extending(map_len))
+                };
+                match result {
+                    Ok(()) => return Ok(()),
+                    Err(error) => log::debug!("falling back to remapping unmapped: {error}"),
+                }
             }
         }
         self.remap_unmapped(file_len, map_len)
@@ -525,6 +592,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// [`remap`](Self::remap) for systems that allow resizing a mapped file.
     pub fn remap_live(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
         let old_file_len = self.mapped.file.metadata()?.len();
+        if file_len < old_file_len {
+            self.check_external_views(file_len)?;
+        }
         if file_len > old_file_len {
             self.mapped.file.set_len(file_len)?;
         }
@@ -557,6 +627,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// a view covers the changed bytes, such as Windows, which refuses to
     /// truncate a mapped file.
     pub fn remap_unmapped(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
+        if file_len < self.mapped.file.metadata()?.len() {
+            self.check_external_views(file_len)?;
+        }
         self.remap_unmapped_with(map_len, |mem| {
             mem.mapped.file.set_len(file_len)?;
             mem.resized(file_len);
@@ -608,7 +681,7 @@ impl<T, M: Mapper> FileMapped<T, M> {
 
     fn map_growth(&mut self, len: usize, bytes: u64) -> io::Result<()> {
         if len > self.buf.capacity() {
-            let file_len = self.mapped.file.metadata()?.len().max(bytes);
+            let file_len = self.mapped.file.metadata()?.len().max(Self::working_file_len(bytes)?);
             self.remap(file_len, bytes)?;
         }
         Ok(())
@@ -650,6 +723,7 @@ impl<T, M: Mapper> FileMapped<T, M> {
         };
 
         let bytes = range.end;
+        let file_len = Self::working_file_len(bytes)?;
         let old_file_len = self.mapped.file.metadata()?.len();
         let map_len = self.mapped_bytes().max(bytes);
         let mut sparse = false;
@@ -657,13 +731,13 @@ impl<T, M: Mapper> FileMapped<T, M> {
         // access sees the result. Preserve any spare capacity already mapped.
         self.remap_unmapped_with(map_len, |mem| {
             let file = &mem.mapped.file;
-            if bytes > old_file_len {
-                if let Err(error) = file.set_len(bytes) {
+            if file_len > old_file_len {
+                if let Err(error) = file.set_len(file_len) {
                     // An extending mapper can still work with another view
                     // of the file present. The mapped fill will zero its tail.
                     if M::EXTENDS_FILE && map_len == bytes {
                         log::trace!("could not extend {file:?} for sparse growth: {error}");
-                        return mem.map_view(map_len);
+                        return mem.map_view(file_len).and_then(|_| mem.map_view(map_len));
                     }
                     return Err(error);
                 }
@@ -742,7 +816,7 @@ impl<T, M: Mapper> RawMem for FileMapped<T, M> {
         // resize below fails.
         self.stored_bytes = self.stored_bytes.min(bytes);
         self.buf.truncate(len);
-        Ok(self.remap(bytes, bytes)?)
+        Ok(self.remap(Self::working_file_len(bytes)?, bytes)?)
     }
 }
 
@@ -757,18 +831,16 @@ impl<T, M: Mapper> Resizable for FileMapped<T, M> {
     fn set_capacity(&mut self, capacity: usize) -> Result<()> {
         resizable::check_capacity(capacity, self.buf.len())?;
         let bytes = capacity::bytes_of::<T>(capacity)? as u64;
-        Ok(self.remap(bytes.max(self.stored_bytes), bytes)?)
+        Ok(self.remap(Self::working_file_len(bytes.max(self.stored_bytes))?, bytes)?)
     }
 }
 
 impl<T, M: Mapper> Drop for FileMapped<T, M> {
     fn drop(&mut self) {
-        self.buf.truncate(0);
-        if self.mapped_bytes() == 0 {
-            return;
-        }
-        if let Err(error) = self.sync() {
-            log::error!("failed to sync {:?} on drop: {error}", self.mapped.file);
+        if !self.closed {
+            if let Err(error) = self.finish_close() {
+                log::error!("failed to close {:?} on drop: {error}", self.mapped.file);
+            }
         }
     }
 }

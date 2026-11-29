@@ -115,7 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let mut mem = FileMapped::<u64>::from_path(&path)?;
         mem.grow_from_slice(&[1, 2, 3])?;
-    } // Synced and unmapped on drop.
+    } // Synced, unmapped and trimmed on drop.
 
     let mut mem = FileMapped::<u64>::from_path(&path)?;
     // SAFETY: the file stores valid `u64`s.
@@ -124,10 +124,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`FileMapped::open` adopts every complete stored element at once, including
-any minimum-size padding or reserved space in the file. Applications that
-need the number of elements in use track it themselves, like the
-[doublets persistence example](examples/doublets_persistence):
+### Mapped file format
+
+`FileMapped<T>` shares the [mapped file format](https://github.com/linksplatform/Memory#mapped-file-format)
+with C# and C++ `FileMappedResizableDirectMemory`. The file is a contiguous
+native-endian array of `T` with no header or sidecar. The same element size,
+representation and endianness are required on both sides. A successful
+`close` or `Drop` leaves the stored byte length on disk. Normal working files
+reserve whole pages. The low-level `remap` APIs can set an explicit file size.
+
+`FileMapped::open` and `adopt_stored` reject a trailing partial element with
+`InvalidData`. With matching types, the element count on reopen is the file
+length divided by `size_of::<T>()`. Existing stored bytes are kept if
+`from_path` or `new` adopts only a prefix. Every whole element in a legacy
+page-rounded file still counts, including zero-valued elements. Recovering an
+older file's logical length requires information from its producer, such as
+the header in the [Doublets persistence example](examples/doublets_persistence).
 
 ```rust
 use platform_mem::{FileMapped, RawMem};
@@ -138,10 +150,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     FileMapped::<u64>::from_path(&path)?.grow_from_slice(&[1, 2, 3])?;
 
     let mem = FileMapped::<u64>::open(&path)?;
-    assert_eq!(mem[..4], [1, 2, 3, 0]);
+    assert_eq!(mem[..], [1, 2, 3]);
     Ok(())
 }
 ```
+
+Use `close` to handle I/O errors. An owned view returned by `map` may live
+past its `FileMapped`. The backing file is kept long enough for that view,
+and `close` reports an error if it cannot trim the file. Borrow the internal
+mapping with `view` when independent ownership is unnecessary.
 
 `grow_zeroable` and `resize_zeroable` require `bytemuck::Zeroable`, which
 guarantees that zero bytes are a valid representation of a new element.
