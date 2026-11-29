@@ -185,11 +185,11 @@ incomplete element and leave those bytes on disk.
 
 Opening a short file extends it to `MIN_FILE_SIZE` (4096 bytes). The opening
 instance excludes the bytes it just added from its stored length. Fresh
-minimum-size or page padding reads as zero. Closing or dropping the mapping
-keeps the current file length, so a later open counts existing padding and
-reserved space as stored elements. Applications that need the original used
-length can store it in their own metadata, as in the
-[Doublets persistence example](examples/doublets_persistence).
+minimum-size or page padding reads as zero. Logical shrink and close
+operations keep the current file length. A later open counts every complete
+element within that length, including existing padding and reserved space.
+Applications can store the original used length in their own metadata.
+See the [Doublets persistence example](examples/doublets_persistence).
 
 C# `Platform.Memory`'s `FileMappedResizableDirectMemory` truncates the file to
 `UsedCapacity` bytes on disposal. Rust reads an exact array when that length

@@ -6,7 +6,7 @@ use {
         FileMapped, Mapper, RawMem, Resizable, Result, TempFile, View, VirtualArray, VirtualMem,
         VirtualSlots,
     },
-    std::{fs::File, io, thread},
+    std::{io, thread},
 };
 
 fn grow_shrink_and_reopen<M: Mapper>() -> Result<()> {
@@ -28,8 +28,7 @@ fn grow_shrink_and_reopen<M: Mapper>() -> Result<()> {
     Ok(())
 }
 
-/// Bytes cut by a shrink read as zeros when the file grows back, even if
-/// `grow_zeroed` skips writing them.
+/// Zeroed regrowth clears values removed by a logical shrink.
 fn regrowth_reads_zeros<M: Mapper>() -> Result<()> {
     let mut mem = FileMapped::<u64, M>::with_mapper(tempfile::tempfile()?)?;
     mem.grow_filled(3_000, u64::MAX)?;
@@ -222,18 +221,25 @@ fn interchangeable<A: Mapper, B: Mapper>() -> Result<()> {
     Ok(())
 }
 
-fn file_of<M: Mapper>(mem: &FileMapped<u8, M>) -> &File {
-    // SAFETY: the file is only inspected.
-    unsafe { mem.file() }
-}
-
 fn file_follows_the_capacity<M: Mapper>() -> Result<()> {
-    let mut mem = FileMapped::<u8, M>::with_mapper(tempfile::tempfile()?)?;
+    let file = tempfile::tempfile()?;
+    let observer = file.try_clone()?;
+    let mut mem = FileMapped::<u8, M>::with_mapper(file)?;
     mem.grow_filled(10_000, 1)?;
+    mem.set_capacity(12_000)?;
+    let view = mem.place().as_non_null();
+    mem.shrink(0)?;
+    assert_eq!(mem.place().as_non_null(), view);
+    assert_eq!(mem.len(), 10_000);
+    assert_eq!(mem.capacity(), 12_000);
     mem.shrink(10_000)?;
-    assert_eq!(file_of(&mem).metadata()?.len(), 0);
+    assert_eq!(mem.capacity(), 12_000);
+    assert_eq!(observer.metadata()?.len(), 12_000);
+    mem.shrink_to_fit()?;
+    assert_eq!(mem.capacity(), 0);
+    assert_eq!(observer.metadata()?.len(), FileMapped::<u8, M>::MIN_FILE_SIZE);
     mem.grow_filled(5, 1)?;
-    assert!(file_of(&mem).metadata()?.len() >= 5);
+    assert_eq!(mem.allocated(), [1; 5]);
     Ok(())
 }
 
