@@ -219,10 +219,11 @@ jobs:
       - name: Check doublets example uses local platform-mem
         shell: bash
         run: |
-          tree=$(cargo tree --manifest-path examples/doublets_persistence/Cargo.toml -i platform-mem --depth 0)
+          tree=$(cargo tree --manifest-path examples/doublets_persistence/Cargo.toml -p doublets --prefix none)
           echo "$tree"
-          if ! grep -qE '^platform-mem v[^ ]+ \(' <<< "$tree"; then
-            echo "::error::examples/doublets_persistence resolves platform-mem from crates.io, so its [patch] is unused. Bump the doublets version there to one that depends on this platform-mem version."
+          if ! grep -qE '^platform-mem v[^ ]+ \(.*platform-mem-compat\)$' <<< "$tree" ||
+             [[ $(grep -cE '^platform-mem v[^ ]+ \(' <<< "$tree") != 2 ]]; then
+            echo "::error::The doublets example must resolve both the local platform-mem compatibility package and the repository checkout. Update its [patch] or the compatibility dependency."
             exit 1
           fi
 
