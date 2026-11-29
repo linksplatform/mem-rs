@@ -238,18 +238,16 @@ where
     /// Copies `count` elements starting at `offset`.
     ///
     /// # Errors
-    /// [`OverGrow`](Error::OverGrow) if the range is out of bounds.
+    /// [`OutOfBounds`](Error::OutOfBounds) if the range is out of bounds.
     pub async fn read_slice(&self, offset: usize, count: usize) -> Result<Vec<T>, Error> {
         self.with(move |mem| {
             let all = mem.allocated();
+            let len = all.len();
             offset
                 .checked_add(count)
                 .and_then(|end| all.get(offset..end))
                 .map(<[T]>::to_vec)
-                .ok_or_else(|| Error::OverGrow {
-                    to_grow: count,
-                    available: all.len().saturating_sub(offset),
-                })
+                .ok_or(Error::OutOfBounds { index: offset.max(len), len })
         })
         .await?
     }

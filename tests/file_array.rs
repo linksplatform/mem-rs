@@ -27,13 +27,14 @@ fn slices_are_bounds_checked() -> Result<(), Error> {
     let mut buf = [0; 2];
     array.read_slice(1, &mut buf)?;
     assert_eq!(buf, [2, 3]);
-    assert!(matches!(
-        array.read_slice(2, &mut buf),
-        Err(Error::OverGrow { to_grow: 2, available: 1 })
-    ));
+    assert!(matches!(array.read_slice(2, &mut buf), Err(Error::OutOfBounds { index: 3, len: 3 })));
     assert!(matches!(
         array.read_slice(10, &mut buf),
-        Err(Error::OverGrow { to_grow: 2, available: 0 })
+        Err(Error::OutOfBounds { index: 10, len: 3 })
+    ));
+    assert!(matches!(
+        array.read_slice(usize::MAX, &mut buf),
+        Err(Error::OutOfBounds { index: usize::MAX, len: 3 })
     ));
     array.read_slice(10, &mut [])?;
     array.write_slice(10, &[])?;

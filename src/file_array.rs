@@ -244,12 +244,13 @@ impl<T: Pod> FileArray<T> {
     /// Fills `buf` with the elements starting at `index`.
     ///
     /// # Errors
-    /// [`OverGrow`](Error::OverGrow) if the elements are past the end.
+    /// [`OutOfBounds`](Error::OutOfBounds) if any requested element is past
+    /// the end.
     pub fn read_slice(&self, index: usize, buf: &mut [T]) -> Result<()> {
         let _guard = self.resize.read().unwrap_or_else(PoisonError::into_inner);
-        let available = self.file_len()?.saturating_sub(index);
-        if buf.len() > available {
-            return Err(Error::OverGrow { to_grow: buf.len(), available });
+        let len = self.file_len()?;
+        if buf.len() > len.saturating_sub(index) {
+            return Err(Error::OutOfBounds { index: index.max(len), len });
         }
         self.read_slice_at(index, buf)
     }
