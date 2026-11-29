@@ -86,6 +86,8 @@ fn failed_zeroed_growth_restores_a_writable_prefix() -> Result<()> {
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
+    use platform_mem::Resizable;
+
     #[cfg(target_os = "linux")]
     let file = {
         use std::{
@@ -106,22 +108,16 @@ fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
         file
     };
     #[cfg(windows)]
-    let (file, blocker) = {
-        let file = tempfile::tempfile()?;
-        file.set_len(4096)?;
-        // Another live view of the same file makes truncation fail on Windows.
-        let blocker = unsafe {
-            <platform_mem::DefaultMapper as platform_mem::Mapper>::map_file(&file, 4096)?
-        };
-        (file, blocker)
-    };
+    let file = tempfile::tempfile()?;
 
     let mut mem = FileMapped::<u64>::new(file)?;
-    mem.grow_filled(4, 42)?;
-    // The Windows file is pre-sized, so its prefix is adopted as initialized.
-    mem.allocated_mut().copy_from_slice(&[42; 4]);
+    mem.grow_filled(2048, 42)?;
+    #[cfg(windows)]
+    // Another live view of the same file makes truncation fail on Windows.
+    let blocker = mem.map(mem.mapped_bytes())?.unwrap();
 
-    assert!(matches!(mem.shrink(2), Err(platform_mem::Error::System(_))));
+    mem.truncate(2)?;
+    assert!(matches!(mem.shrink_to_fit(), Err(platform_mem::Error::System(_))));
     assert_eq!(mem.allocated(), &[42; 2]);
     mem.allocated_mut()[1] = 7;
     #[cfg(windows)]
@@ -133,18 +129,19 @@ fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
 }
 
 #[test]
-fn shrink_to_empty_truncates_and_can_grow_again() -> Result<()> {
+fn shrinking_keeps_the_file_and_allows_regrowth() -> Result<()> {
     let file = tempfile::tempfile()?;
     let observer = file.try_clone()?;
     let mut mem = FileMapped::new(file)?;
     mem.grow_with(1024, || Value(42))?;
+    let file_len = observer.metadata()?.len();
     mem.shrink(1023)?;
-    assert_eq!(observer.metadata()?.len(), size_of::<Value>() as u64);
+    assert_eq!(observer.metadata()?.len(), file_len);
     assert_eq!(mem.allocated()[0].0, 42);
 
     mem.shrink(1)?;
     assert!(mem.allocated().is_empty());
-    assert_eq!(observer.metadata()?.len(), 0);
+    assert_eq!(observer.metadata()?.len(), file_len);
     assert_eq!(mem.grow_with(2, || Value(19))?[0].0, 19);
     Ok(())
 }
