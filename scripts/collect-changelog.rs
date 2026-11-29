@@ -23,7 +23,8 @@ use std::process::exit;
 use chrono::Utc;
 use regex::Regex;
 
-const INSERT_MARKER: &str = "<!-- changelog-insert-here -->";
+#[path = "changelog-entry.rs"]
+mod changelog_entry;
 
 fn get_arg(name: &str) -> Option<String> {
     let args: Vec<String> = env::args().collect();
@@ -137,49 +138,14 @@ fn collect_fragments(changelog_dir: &str) -> String {
 }
 
 fn update_changelog(changelog_file: &str, version: &str, fragments: &str) {
-    let date_str = Utc::now().format("%Y-%m-%d").to_string();
-    let new_entry = format!("\n## [{}] - {}\n\n{}\n", version, date_str, fragments);
-
-    if Path::new(changelog_file).exists() {
-        let mut content = fs::read_to_string(changelog_file).unwrap_or_default();
-
-        if content.contains(INSERT_MARKER) {
-            content = content.replace(INSERT_MARKER, &format!("{}{}", INSERT_MARKER, new_entry));
-        } else {
-            // Insert after the first ## heading
-            let lines: Vec<&str> = content.lines().collect();
-            let mut insert_index = None;
-
-            for (i, line) in lines.iter().enumerate() {
-                if line.starts_with("## [") {
-                    insert_index = Some(i);
-                    break;
-                }
-            }
-
-            if let Some(idx) = insert_index {
-                let mut new_lines: Vec<String> = lines[..idx].iter().map(|s| s.to_string()).collect();
-                new_lines.push(new_entry.clone());
-                new_lines.extend(lines[idx..].iter().map(|s| s.to_string()));
-                content = new_lines.join("\n");
-            } else {
-                // Append after the main heading
-                content.push_str(&new_entry);
-            }
-        }
-
-        fs::write(changelog_file, content).expect("Failed to write changelog");
-    } else {
-        let content = format!(
-            "# Changelog\n\n\
-            All notable changes to this project will be documented in this file.\n\n\
-            The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),\n\
-            and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n\n\
-            {}\n{}\n",
-            INSERT_MARKER, new_entry
-        );
-        fs::write(changelog_file, content).expect("Failed to write changelog");
-    }
+    let date = Utc::now().format("%Y-%m-%d").to_string();
+    let content = match fs::read_to_string(changelog_file) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("Could not read {changelog_file}: {error}"),
+    };
+    let content = changelog_entry::prepend_release(&content, version, &date, fragments);
+    fs::write(changelog_file, content).expect("Failed to write changelog");
 
     println!("Updated CHANGELOG.md with version {}", version);
 }

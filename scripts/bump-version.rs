@@ -1,5 +1,5 @@
 #!/usr/bin/env rust-script
-//! Bump version in Cargo.toml
+//! Bump the package version in Cargo.toml and the README installation examples
 //!
 //! Usage: rust-script scripts/bump-version.rs --bump-type <major|minor|patch> [--dry-run] [--rust-root <path>]
 //!
@@ -17,6 +17,9 @@ use std::fs;
 use std::path::Path;
 use std::process::exit;
 use regex::Regex;
+
+#[path = "readme-version.rs"]
+mod readme_version;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum BumpType {
@@ -174,5 +177,13 @@ fn main() {
             exit(1);
         }
         println!("Updated {}", cargo_toml);
+        match readme_version::update(&rust_root, &new_version) {
+            Ok(Some(path)) => println!("Updated {path}"),
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("Error updating README: {error}");
+                exit(1);
+            }
+        }
     }
 }

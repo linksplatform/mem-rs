@@ -1,10 +1,11 @@
 //! Low-level memory management with pluggable backends.
 //!
-//! `platform-mem` provides a unified [`RawMem`] trait that abstracts over
-//! different memory storage strategies: heap allocators, memory-mapped files,
-//! anonymous virtual memory and fixed buffers. Code written against
-//! [`RawMem`] works with any backend, and every backend dereferences to a
-//! slice, so it is indexed and iterated like a `Vec`.
+//! `platform-mem` provides a common [`RawMem`] API for contiguous memory.
+//! [`Alloc`], [`Global`], [`System`], [`FileMapped`],
+//! [`TempFile`], [`VirtualMem`] and [`ArrayMem`] (including its aliases)
+//! implement the trait and dereference to slices. Mutable borrows of
+//! [`RawMem`] and boxed or mutably borrowed `dyn` [`ErasedMem`] also
+//! implement [`RawMem`].
 //!
 //! # Backends
 //!
@@ -19,29 +20,35 @@
 //! | [`ArrayMem<T, S>`] | Fixed slots: [`InlineMem`], [`SliceMem`], [`VirtualArray`], boxed | `ArrayMemory`, non-resizable memory (Memory#48) |
 //! | [`FileArray<T>`] | File accessed with positional reads and writes | `FileArrayMemory` |
 //! | [`Segmented<M, F>`] | Many memories, e.g. files on several drives | `DistributedDirectMemory` (Memory#21) |
-//! | [`Shared<M>`] | Any memory shared between threads | — |
-//! | `AsyncMem<M>` | Any memory on a dedicated I/O thread | — (requires the `async` feature) |
+//! | [`Shared<M>`], [`WeakShared<M>`] | Shared access behind a reader-writer lock and weak handles to it | — |
+//! | `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread | — (requires the `async` feature) |
 //!
 //! The memory-mapped backends take a [`Mapper`] `M` that chooses the mmap
 //! library: `map::Memmap2` (the default), `map::MmapRs` or the
 //! dependency-free [`map::Native`]; see [`map`].
 //!
-//! Growable backends implement [`Resizable`] (C# `IResizableDirectMemory`):
+//! Contiguous backends that can change their reserved capacity implement
+//! [`Resizable`] (C# `IResizableDirectMemory`).
 //! [`capacity`](Resizable::capacity) is the reserved capacity and
-//! [`len`](RawMem::len) the used one.
+//! [`len`](RawMem::len) is the initialized length.
 //!
 //! # Access styles
 //!
-//! - Safe slices: `&mem[..]`, `mem[i]`, `mem.iter()`, `for x in &mut mem`,
-//!   [`allocated`](RawMem::allocated) and every slice method.
-//! - Raw pointers: `mem.as_ptr()`, `mem.as_mut_ptr()`, or
-//!   [`RawPlace::as_non_null`] through `place()`, which stay valid until the
-//!   memory grows, shrinks or is dropped.
-//! - Bytes of plain data: [`bytemuck::cast_slice`] on any slice.
-//! - Dynamic dispatch: [`ErasedMem`].
-//! - Threads: [`Shared`] (a reader-writer lock), and [`Flusher`] to flush
-//!   a mapped file from another thread while it is used.
-//! - Async: `AsyncMem` with the `async` feature, on any async runtime.
+//! - [`RawMem::allocated`] and [`RawMem::allocated_mut`] return initialized
+//!   slices, including through type-erased wrappers. Built-in contiguous
+//!   backends also support indexing, iteration and slice methods like
+//!   `as_ptr()`. Use [`RawMem::raw_view`] for a raw slice pointer and
+//!   [`bytemuck::cast_slice`] to view plain data as bytes.
+//!   [`Alloc::place`], [`FileMapped::place`] and [`VirtualMem::place`]
+//!   expose the backing pointer via [`RawPlace::as_non_null`].
+//! - [`FileArray`] uses positional I/O through methods such as
+//!   [`FileArray::get`] and [`FileArray::read_slice`].
+//! - [`Segmented`] indexes and iterates across separate segments.
+//! - [`Shared`] provides lock guards and closures. [`WeakShared::upgrade`]
+//!   returns a shared handle while the memory is still alive. [`Flusher`]
+//!   can flush a mapped file from another thread.
+//! - `AsyncMem` and `AsyncFileMem` use async methods that run work on the
+//!   I/O thread on any async runtime.
 //!
 //! # Building blocks
 //!
@@ -75,7 +82,8 @@
 //!
 //! # Type erasure
 //!
-//! Use [`ErasedMem`] to work with heterogeneous memory backends via dynamic dispatch:
+//! Use [`ErasedMem`] to work with heterogeneous [`RawMem`] backends via
+//! dynamic dispatch.
 //!
 //! ```
 //! use platform_mem::{Global, ErasedMem, RawMem};
