@@ -39,6 +39,8 @@
 //!   backends also support indexing, iteration and slice methods like
 //!   `as_ptr()`. Use [`RawMem::raw_view`] for a raw slice pointer and
 //!   [`bytemuck::cast_slice`] to view plain data as bytes.
+//!   [`Alloc::place`], [`FileMapped::place`] and [`VirtualMem::place`]
+//!   expose the backing pointer via [`RawPlace::as_non_null`].
 //! - [`FileArray`] uses positional I/O through methods such as
 //!   [`FileArray::get`] and [`FileArray::read_slice`].
 //! - [`Segmented`] indexes and iterates across separate segments.

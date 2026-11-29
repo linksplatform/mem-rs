@@ -192,8 +192,8 @@ fn main() -> platform_mem::Result<()> {
 Every mapped type takes a `Mapper` that chooses how pages are mapped:
 `FileMapped<T, M>`, `TempFile<T, M>`, `VirtualMem<T, M>`, `VirtualArray<T, M>`
 and `AsyncFileMem<T, M>`. `M` defaults to `DefaultMapper`, the first enabled
-of `Memmap2`, `MmapRs` and `Native`, and every backend reads and writes the
-same file format:
+of `Memmap2`, `MmapRs` and `Native`. The file-backed types use the same
+file format with every mapper.
 
 ```rust
 use platform_mem::{FileMapped, RawMem, VirtualMem, map::{Mapper, Native}};
@@ -269,7 +269,7 @@ without borrowing the slice. Reacquire the view after a resize attempt.
 The caller is responsible for the validity and aliasing of any references
 created from the raw pointers.
 
-Growable backends implement `Resizable`, like `Vec`:
+For growable contiguous backends, `Resizable` manages reserved capacity.
 
 ```rust
 use platform_mem::{Global, RawMem, Resizable, capacity};
@@ -344,9 +344,9 @@ fn main() -> platform_mem::Result<()> {
 ### Async (requires the `async` feature)
 
 `AsyncMem` moves a `Send + 'static` backend to its own I/O thread so mapped
-file I/O runs off the async executor. It needs no particular runtime. `with` runs any
-operation of the backend, and `AsyncFileMem` adds `open`, `flush`, `sync` and
-`flusher`:
+file I/O runs off the async executor. It needs no particular runtime.
+`with` runs any operation of the backend, and `AsyncFileMem` adds `open`,
+`flush`, `sync` and `flusher`.
 
 ```rust
 use platform_mem::{AsyncFileMem, RawMem};

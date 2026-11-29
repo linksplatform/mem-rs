@@ -50,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `VirtualMem<T>` is growable memory in anonymous pages (`VirtualResizableDirectMemory`, Memory#11).
   - `FileArray<T>` reads and writes file elements with positional I/O instead of a mapping (`FileArrayMemory`).
   - `Segmented<M, F>` spreads one array over memories created on demand, for example files on several drives (`DistributedDirectMemory`, Memory#21).
-- The `Resizable` trait (`capacity`, `set_capacity`, `reserve`, `reserve_exact`, `shrink_to_fit`, `spare_capacity`) covers every growable backend and matches `IResizableDirectMemory`. Lowering the capacity below the used length fails with the new `Error::CapacityBelowUsed`.
+- The `Resizable` trait (`capacity`, `set_capacity`, `reserve`, `reserve_exact`, `shrink_to_fit`, `spare_capacity`) covers growable contiguous backends and matches `IResizableDirectMemory`. Lowering the capacity below the used length fails with the new `Error::CapacityBelowUsed`.
 - `RawMem` gains `len`, `is_empty`, `truncate`, `clear`, `resize`, `resize_with` and a safe `grow_zeroable` for `bytemuck::Zeroable` items.
 - The built-in contiguous backends dereference to slices and implement `AsRef`, `AsMut` and `IntoIterator`. Custom memory types get the same through the exported `impl_slice_access!`.
 - Public building blocks:
@@ -89,7 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `map::DefaultMapper` is the first enabled of these.
   - The mapper is chosen by a new type parameter: `FileMapped<T, M>`, `TempFile<T, M>`, `VirtualMem<T, M>`, `VirtualSlots<T, M>` and `AsyncFileMem<T, M>`.
   - New constructors: `with_mapper`, `from_path_with_mapper` and `open_with_mapper`.
-  - All backends read and write the same files.
+  - The file-backed types can read and write the same files with each mapper.
 - On Windows, the mmap-rs and native backends grow a mapped file by creating a larger mapping (`Mapper::EXTENDS_FILE`). This works even while another view of the file is open.
 - `Shared<M>` and `WeakShared<M>` share any memory between threads behind a reader-writer lock. The lock keeps working after a holder panics. They provide `get`, `set`, `read_slice`, `write_slice`, `grow_filled`, `grow_from_slice`, `shrink`, `with` and `with_mut`.
 - `FileMapped::open` adopts every stored element of a file.
