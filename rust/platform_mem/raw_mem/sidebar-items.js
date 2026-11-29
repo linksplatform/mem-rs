@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Error"],"mod":["uninit"],"struct":["CallOnce"],"trait":["ErasedMem","FillFn","RawMem"],"type":["Result"]};
+window.SIDEBAR_ITEMS = {"enum":["Error"],"fn":["raw_element"],"mod":["uninit"],"struct":["CallOnce"],"trait":["ErasedMem","FillFn","RawMem"],"type":["Result"]};
