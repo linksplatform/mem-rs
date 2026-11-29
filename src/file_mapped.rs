@@ -1,6 +1,9 @@
 //! Memory-mapped files: [`FileMapped`], the file and view it shares with
 //! [`Flusher`]s ([`MappedFile`]), and its remap primitives.
 
+#[cfg(windows)]
+mod windows;
+
 use {
     crate::{
         Error::CapacityOverflow,
@@ -198,10 +201,10 @@ impl<V> fmt::Debug for Flusher<V> {
 /// preserves complete elements present when the file was opened and initializes
 /// only the new tail. Padding added on opening is initialized on first growth.
 /// [`grow_zeroed`](RawMem::grow_zeroed) (and its safe form
-/// [`grow_zeroable`](RawMem::grow_zeroable)) leaves the known-zero parts of
-/// the tail untouched on Unix, so a large extension can stay sparse. Growth
-/// explicitly clears bytes that could have been written through an exposed
-/// handle, or whose zero initialization the platform cannot guarantee.
+/// [`grow_zeroable`](RawMem::grow_zeroable)) leaves known-zero bytes untouched
+/// on Unix and uses sparse file operations where supported on Windows.
+/// Growth writes zeros through the view where the platform cannot guarantee
+/// zeros or where an exposed handle may have written to the tail.
 /// [`open`](Self::open) and
 /// [`adopt_stored`](Self::adopt_stored) adopt the stored elements of plain
 /// data without any `unsafe`.
@@ -554,18 +557,26 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// a view covers the changed bytes, such as Windows, which refuses to
     /// truncate a mapped file.
     pub fn remap_unmapped(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
+        self.remap_unmapped_with(map_len, |mem| {
+            mem.mapped.file.set_len(file_len)?;
+            mem.resized(file_len);
+            mem.map_view(map_len)
+        })
+    }
+
+    fn remap_unmapped_with(
+        &mut self,
+        map_len: u64,
+        remap: impl FnOnce(&mut Self) -> io::Result<Option<M::View>>,
+    ) -> io::Result<()> {
         // Both the old view and the new length cover the initialized
-        // elements, and the file keeps at least this many bytes whether the
-        // resize below succeeds or not.
+        // elements, and the file keeps at least this many bytes even if
+        // resizing fails.
         let restore_len = self.mapped_bytes().min(map_len);
         // SAFETY: `&mut self` excludes other users, and the elements are not
         // touched until a view is adopted or they are forgotten below.
         *unsafe { self.mapped.view_mut() } = None;
-        let result = self.mapped.file.set_len(file_len).and_then(|()| {
-            self.resized(file_len);
-            self.map_view(map_len)
-        });
-        let error = match result {
+        let error = match remap(self) {
             Ok(view) => {
                 // SAFETY: the view maps this file from its start.
                 unsafe { self.replace_view(view) };
@@ -587,6 +598,84 @@ impl<T, M: Mapper> FileMapped<T, M> {
         }
         Err(error)
     }
+
+    fn growth_layout(&self, addition: usize) -> Result<(usize, u64, usize)> {
+        let len = self.buf.len().checked_add(addition).ok_or(CapacityOverflow)?;
+        let bytes = Layout::array::<T>(len).map_err(|_| CapacityOverflow)?.size() as u64;
+        let inited = self.stored_len().saturating_sub(self.buf.len()).min(addition);
+        Ok((len, bytes, inited))
+    }
+
+    fn map_growth(&mut self, len: usize, bytes: u64) -> io::Result<()> {
+        if len > self.buf.capacity() {
+            let file_len = self.mapped.file.metadata()?.len().max(bytes);
+            self.remap(file_len, bytes)?;
+        }
+        Ok(())
+    }
+
+    /// The view must cover the new length, and `fill` must initialize the
+    /// new elements after the `inited` stored ones.
+    unsafe fn finish_growth(
+        &mut self,
+        addition: usize,
+        bytes: u64,
+        inited: usize,
+        fill: impl FnOnce(usize, (&mut [T], &mut [MaybeUninit<T>])),
+    ) -> &mut [T] {
+        // The callback can write the entire requested region, even if it
+        // later panics and leaves the initialized length unchanged.
+        self.dirty_bytes = self.dirty_bytes.max(bytes);
+        // SAFETY: the view covers `len` elements, the first `inited` elements
+        // of the tail are stored in the file, and the caller initializes the
+        // rest with `fill`.
+        let grown = unsafe { self.buf.fill_tail(addition, inited, fill) };
+        // Only after `fill` returns: a panicking `fill` keeps the length, and
+        // its partially written tail must not be adopted as stored either.
+        self.stored_bytes = self.stored_bytes.max(bytes);
+        grown
+    }
+
+    #[cfg(windows)]
+    fn try_zero_sparse_growth(&mut self, range: std::ops::Range<u64>) -> io::Result<bool> {
+        if range.is_empty() {
+            return Ok(false);
+        }
+        let controls = match windows::SparseControls::new(&self.mapped.file) {
+            Ok(controls) => controls,
+            Err(error) => {
+                log::trace!("could not mark {:?} sparse: {error}", self.mapped.file);
+                return Ok(false);
+            }
+        };
+
+        let bytes = range.end;
+        let old_file_len = self.mapped.file.metadata()?.len();
+        let map_len = self.mapped_bytes().max(bytes);
+        let mut sparse = false;
+        // Issue the zeroing operation between views so that memory-mapped
+        // access sees the result. Preserve any spare capacity already mapped.
+        self.remap_unmapped_with(map_len, |mem| {
+            let file = &mem.mapped.file;
+            if bytes > old_file_len {
+                if let Err(error) = file.set_len(bytes) {
+                    // An extending mapper can still work with another view
+                    // of the file present. The mapped fill will zero its tail.
+                    if M::EXTENDS_FILE && map_len == bytes {
+                        log::trace!("could not extend {file:?} for sparse growth: {error}");
+                        return mem.map_view(map_len);
+                    }
+                    return Err(error);
+                }
+            }
+            match controls.zero(file, range) {
+                Ok(()) => sparse = true,
+                Err(error) => log::trace!("could not zero the sparse tail of {file:?}: {error}"),
+            }
+            mem.map_view(map_len)
+        })?;
+        Ok(sparse)
+    }
 }
 
 impl<T, M: Mapper> RawMem for FileMapped<T, M> {
@@ -605,49 +694,43 @@ impl<T, M: Mapper> RawMem for FileMapped<T, M> {
         addition: usize,
         fill: impl FnOnce(usize, (&mut [T], &mut [MaybeUninit<T>])),
     ) -> Result<&mut [T]> {
-        let len = self.buf.len().checked_add(addition).ok_or(CapacityOverflow)?;
-        // use layout to prevent all capacity bugs
-        let bytes = Layout::array::<T>(len).map_err(|_| CapacityOverflow)?.size() as u64;
-        let inited = self.stored_len().saturating_sub(self.buf.len()).min(addition);
-
-        if len > self.buf.capacity() {
-            let file_len = self.mapped.file.metadata()?.len().max(bytes);
-            self.remap(file_len, bytes)?;
-        }
-        // The callback can write the entire requested region, even if it
-        // later panics and leaves the initialized length unchanged.
-        self.dirty_bytes = self.dirty_bytes.max(bytes);
-        // SAFETY: the view covers `len` elements, the first `inited` elements
-        // of the tail are stored in the file, and the caller initializes the
-        // rest with `fill`.
-        let grown = unsafe { self.buf.fill_tail(addition, inited, fill) };
-        // Only after `fill` returns: a panicking `fill` keeps the length, and
-        // its partially written tail must not be adopted as stored either.
-        self.stored_bytes = self.stored_bytes.max(bytes);
-        Ok(grown)
+        let (len, bytes, inited) = self.growth_layout(addition)?;
+        self.map_growth(len, bytes)?;
+        // SAFETY: the view covers `len` elements and the caller initializes
+        // the new elements after the `inited` stored ones.
+        Ok(unsafe { self.finish_growth(addition, bytes, inited, fill) })
     }
 
     /// Zeroes only the part of the tail that the file may hold as nonzero:
     /// known-zero bytes are neither written nor made resident.
     unsafe fn grow_zeroed(&mut self, addition: usize) -> Result<&mut [T]> {
+        let (len, bytes, inited) = self.growth_layout(addition)?;
         let size = mem::size_of::<T>() as u64;
-        let start = self.buf.len() as u64;
-        let dirty = if cfg!(unix) {
-            self.dirty_bytes.max(self.external_write_end.load(Ordering::Relaxed) as u64)
-        } else {
-            u64::MAX
+        let offset = (self.buf.len() + inited) as u64 * size;
+        let tail_bytes = bytes - offset;
+        let external_write_end = self.external_write_end.load(Ordering::Relaxed) as u64;
+        #[cfg(unix)]
+        let dirty = self.dirty_bytes.max(external_write_end);
+        #[cfg(windows)]
+        let dirty = {
+            // A writable view may still cover this part of the file. Clear
+            // its bytes through the mapping to keep both views coherent.
+            let sparse_start = offset.max(external_write_end);
+            if self.try_zero_sparse_growth(sparse_start..bytes)? { sparse_start } else { bytes }
         };
-        // SAFETY: the caller guarantees that zeroed memory is a valid `T`.
-        unsafe {
-            self.grow(addition, |inited, (_, uninit)| {
+        #[cfg(not(any(unix, windows)))]
+        let dirty = bytes.max(external_write_end);
+        self.map_growth(len, bytes)?;
+        let zeroed = dirty.saturating_sub(offset).min(tail_bytes);
+        // SAFETY: the view covers `len` elements. The unwritten tail is
+        // guaranteed to be zero, and all-zero bytes are a valid `T`.
+        Ok(unsafe {
+            self.finish_growth(addition, bytes, inited, |inited, (_, uninit)| {
                 let tail = &mut uninit[inited..];
-                let offset = (start + inited as u64) * size;
-                let tail_bytes = tail.len() as u64 * size;
-                let zeroed = dirty.saturating_sub(offset).min(tail_bytes);
                 log::trace!("zeroing {zeroed} of {tail_bytes} grown bytes");
                 tail.as_mut_ptr().cast::<u8>().write_bytes(0, zeroed as usize);
             })
-        }
+        })
     }
 
     fn shrink(&mut self, count: usize) -> Result<()> {
