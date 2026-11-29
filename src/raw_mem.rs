@@ -267,15 +267,12 @@ pub trait RawMem {
         unsafe { self.grow_zeroed(count) }
     }
 
-    /// [`grow`] which assumes that the memory is already initialized
+    /// [`grow`](Self::grow) for memory that already holds initialized elements.
     ///
     /// # Safety
-    ///
-    /// When calling this method, you have to ensure that one of the following is true:
-    ///
-    /// * memory already initialized as [`Item`]
-    ///
-    /// * memory is initialized bytes and [`Item`] can be represented as bytes
+    /// Every element in the added region must already contain a valid
+    /// [`Item`](Self::Item). For arbitrary initialized bytes, this requires
+    /// an item type that accepts every bit pattern.
     ///
     /// # Examples
     ///
@@ -283,15 +280,11 @@ pub trait RawMem {
     /// # use platform_mem::Result;
     /// use platform_mem::{FileMapped, RawMem};
     ///
-    /// let mut file = FileMapped::from_path("..")?;
-    /// // file is always represents as initialized bytes
-    /// // and usize is transparent as bytes
+    /// let mut file = FileMapped::from_path("data.bin")?;
+    /// // SAFETY: file-backed bytes are initialized and every bit pattern is a valid usize.
     /// let _: &mut [usize] = unsafe { file.grow_assumed(10)? };
     /// # Result::Ok(())
     /// ```
-    ///
-    /// [`grow`]: Self::grow
-    /// [`Item`]: Self::Item
     unsafe fn grow_assumed(&mut self, cap: usize) -> Result<&mut [Self::Item]> {
         // The caller guarantees validity, including bytes the backend has not
         // counted as initialized (such as fresh zero-filled file padding).
