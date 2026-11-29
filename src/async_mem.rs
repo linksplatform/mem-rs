@@ -276,6 +276,15 @@ where
         self.with(move |mem| mem.grow_filled(count, value).map(drop)).await?
     }
 
+    /// Grows by `count` zero-initialized elements on the I/O thread using
+    /// [`RawMem::grow_zeroable`].
+    pub async fn grow_zeroable(&self, count: usize) -> Result<(), Error>
+    where
+        T: bytemuck::Zeroable,
+    {
+        self.with(move |mem| mem.grow_zeroable(count).map(drop)).await?
+    }
+
     /// See [`RawMem::grow_zeroed`].
     ///
     /// # Safety

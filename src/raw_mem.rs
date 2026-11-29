@@ -2,6 +2,7 @@ use std::{
     alloc::Layout,
     mem::MaybeUninit,
     ops::{Range, RangeBounds},
+    ptr::NonNull,
 };
 
 /// Errors that can occur during memory operations.
@@ -61,6 +62,19 @@ pub enum Error {
 /// Alias for `Result<T, Error>`.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Returns the raw address of an element when `index` is within the slice.
+///
+/// This checks the length in the pointer metadata without forming a reference.
+/// It does not check that the view still points to live, initialized storage.
+/// Before dereferencing the result or forming a reference, the caller must
+/// ensure that the allocation is still live and uphold Rust's aliasing rules.
+pub fn raw_element<T>(view: NonNull<[T]>, index: usize) -> Option<NonNull<T>> {
+    if index >= view.len() {
+        return None;
+    }
+    NonNull::new(view.cast::<T>().as_ptr().wrapping_add(index))
+}
+
 /// Unified trait for growable, shrinkable memory regions.
 ///
 /// Implementors manage a contiguous region of initialized `Item` elements.
@@ -75,7 +89,19 @@ pub trait RawMem {
     /// Returns a mutable slice of all currently initialized elements.
     fn allocated_mut(&mut self) -> &mut [Self::Item];
 
-    /// Low-level growth: extends the memory by `cap` elements.
+    /// Returns a raw view of the currently initialized elements.
+    ///
+    /// Use [`raw_element`] to get a checked element address. Moving or dropping
+    /// the backend, resizing it, or taking another borrow may invalidate the
+    /// view or its length. Reacquire it after a resize attempt, including one
+    /// that returns an error. The caller must uphold the lifetime and aliasing
+    /// rules when using the view to form references.
+    fn raw_view(&mut self) -> NonNull<[Self::Item]> {
+        NonNull::from(self.allocated_mut())
+    }
+
+    /// Low-level growth: extends the memory by `cap` elements and returns
+    /// the added region.
     ///
     /// The `fill` closure receives `(inited, (initialized_slice, uninitialized_slice))`
     /// where `inited` is the length of the already-initialized prefix of
@@ -141,7 +167,8 @@ pub trait RawMem {
     }
 
     /// Grows with clones of `value` or truncates to exactly `len` elements,
-    /// like `Vec::resize`, and returns all of them.
+    /// like `Vec::resize`, and returns all initialized elements. When growing,
+    /// elements already initialized by the backend are preserved.
     ///
     /// ```
     /// use platform_mem::{Global, RawMem};
@@ -180,9 +207,50 @@ pub trait RawMem {
         Ok(self.allocated_mut())
     }
 
+    /// Resizes to exactly `len` elements and returns all initialized elements.
+    /// Growth preserves the backend's initialized prefix and zero-initializes
+    /// the remaining new elements through [`grow_zeroed`](Self::grow_zeroed).
+    ///
+    /// ```
+    /// use platform_mem::{Global, RawMem};
+    ///
+    /// let mut mem = Global::<u32>::new();
+    /// mem.resize(2, 7)?;
+    /// assert_eq!(mem.resize_zeroable(4)?, [7, 7, 0, 0]);
+    /// # Ok::<_, platform_mem::Error>(())
+    /// ```
+    fn resize_zeroable(&mut self, len: usize) -> Result<&mut [Self::Item]>
+    where
+        Self::Item: bytemuck::Zeroable,
+    {
+        // SAFETY: `Zeroable` guarantees that all-zero bytes form a valid item.
+        unsafe { self.resize_zeroed(len) }
+    }
+
+    /// Resizes to exactly `len` elements and returns all initialized elements.
+    /// Growth uses the backend's [`grow_zeroed`](Self::grow_zeroed) implementation.
+    ///
+    /// # Safety
+    /// All-zero bytes must form a valid [`Item`](Self::Item).
+    unsafe fn resize_zeroed(&mut self, len: usize) -> Result<&mut [Self::Item]> {
+        let current = self.len();
+        if len > current {
+            // SAFETY: the caller guarantees that all-zero bytes form a valid item.
+            unsafe { self.grow_zeroed(len - current)? };
+        } else {
+            self.truncate(len)?;
+        }
+        Ok(self.allocated_mut())
+    }
+
     /// Safe [`grow_zeroed`](Self::grow_zeroed) for types that are valid when
     /// zeroed, such as integers, floats and arrays or `#[repr(C)]` structures
     /// of them.
+    ///
+    /// [`bytemuck::Zeroable`] describes the validity of zero bytes for newly
+    /// initialized elements. Reading arbitrary persisted bytes as items needs
+    /// [`bytemuck::AnyBitPattern`], as used by [`FileMapped::open`](crate::FileMapped::open).
+    /// To initialize with `Default::default()`, pass it to [`grow_filled`](Self::grow_filled).
     ///
     /// ```
     /// use platform_mem::{Global, RawMem};
@@ -230,8 +298,10 @@ pub trait RawMem {
         unsafe { self.grow(cap, |_, _| {}) }
     }
 
-    /// Grows by `cap` elements, zeroing only the uninitialized tail.
-    /// Elements already initialized by the backend are preserved.
+    /// Grows by `cap` elements and returns the added region. Elements already
+    /// initialized by the backend are preserved. The default implementation
+    /// writes zeros to the remaining tail. Backends can skip writes to bytes
+    /// they know are already zero, and wrappers can forward to that implementation.
     ///
     /// # Safety
     /// [`Item`](Self::Item) must satisfy the [initialization invariant][inv] for
@@ -485,8 +555,14 @@ macro_rules! impl_erased {
 impl_erased!(All::Item => <'a, All: ?Sized + RawMem> RawMem for &'a mut All);
 
 impl_erased!(I => <'a, I> RawMem for Box<dyn ErasedMem<Item = I> + 'a>);
+impl_erased!(I => <'a, I> RawMem for Box<dyn ErasedMem<Item = I> + Send + 'a>);
 impl_erased!(I => <'a, I> RawMem for Box<dyn ErasedMem<Item = I> + Sync + 'a>);
 impl_erased!(I => <'a, I> RawMem for Box<dyn ErasedMem<Item = I> + Sync + Send + 'a>);
+
+impl_erased!(I => <'a, I> RawMem for &mut (dyn ErasedMem<Item = I> + 'a));
+impl_erased!(I => <'a, I> RawMem for &mut (dyn ErasedMem<Item = I> + Send + 'a));
+impl_erased!(I => <'a, I> RawMem for &mut (dyn ErasedMem<Item = I> + Sync + 'a));
+impl_erased!(I => <'a, I> RawMem for &mut (dyn ErasedMem<Item = I> + Sync + Send + 'a));
 
 unsafe impl<All: RawMem + ?Sized> ErasedMem for All {
     type Item = All::Item;

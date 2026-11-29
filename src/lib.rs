@@ -141,7 +141,7 @@ pub use {
     file_array::FileArray,
     file_mapped::{FileMapped, Flusher, MappedFile, ViewGuard},
     map::{DefaultMapper, Mapper, View},
-    raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, uninit},
+    raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, raw_element, uninit},
     raw_place::RawPlace,
     resizable::Resizable,
     segmented::{SegmentFactory, Segmented},
