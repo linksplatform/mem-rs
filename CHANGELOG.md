@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.6.1] - 2026-11-29
+
+### Fixed
+
+- Restore Rust 1.85 compatibility for `RawPlace::current_memory` and check the library on that toolchain in CI.
 ## [0.6.0] - 2026-11-29
 
 ### Changed
