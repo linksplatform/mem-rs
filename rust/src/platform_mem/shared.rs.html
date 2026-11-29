@@ -138,19 +138,19 @@
 <a href=#138 id=138 data-nosnippet>138</a>    <span class="doccomment">/// Copies of `count` elements starting at `offset`.
 <a href=#139 id=139 data-nosnippet>139</a>    ///
 <a href=#140 id=140 data-nosnippet>140</a>    /// # Errors
-<a href=#141 id=141 data-nosnippet>141</a>    /// [`OverGrow`](Error::OverGrow) if the range is out of bounds.
+<a href=#141 id=141 data-nosnippet>141</a>    /// [`OutOfBounds`](Error::OutOfBounds) if the range is out of bounds.
 <a href=#142 id=142 data-nosnippet>142</a>    </span><span class="kw">pub fn </span>read_slice(<span class="kw-2">&amp;</span><span class="self">self</span>, offset: usize, count: usize) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;M::Item&gt;&gt;
 <a href=#143 id=143 data-nosnippet>143</a>    <span class="kw">where
 <a href=#144 id=144 data-nosnippet>144</a>        </span>M::Item: Clone,
 <a href=#145 id=145 data-nosnippet>145</a>    {
 <a href=#146 id=146 data-nosnippet>146</a>        <span class="self">self</span>.with(|mem| {
 <a href=#147 id=147 data-nosnippet>147</a>            <span class="kw">let </span>all = mem.allocated();
-<a href=#148 id=148 data-nosnippet>148</a>            <span class="kw">let </span>available = all.len().saturating_sub(offset);
+<a href=#148 id=148 data-nosnippet>148</a>            <span class="kw">let </span>len = all.len();
 <a href=#149 id=149 data-nosnippet>149</a>            offset
 <a href=#150 id=150 data-nosnippet>150</a>                .checked_add(count)
 <a href=#151 id=151 data-nosnippet>151</a>                .and_then(|end| all.get(offset..end))
 <a href=#152 id=152 data-nosnippet>152</a>                .map(&lt;[<span class="kw">_</span>]&gt;::to_vec)
-<a href=#153 id=153 data-nosnippet>153</a>                .ok_or(Error::OverGrow { to_grow: count, available })
+<a href=#153 id=153 data-nosnippet>153</a>                .ok_or_else(|| Error::OutOfBounds { index: offset.max(len), len })
 <a href=#154 id=154 data-nosnippet>154</a>        })
 <a href=#155 id=155 data-nosnippet>155</a>    }
 <a href=#156 id=156 data-nosnippet>156</a>
