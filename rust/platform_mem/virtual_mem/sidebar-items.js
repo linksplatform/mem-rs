@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["map_anonymous","view_ptr"],"struct":["VirtualMem","VirtualSlots"],"type":["VirtualArray"]};

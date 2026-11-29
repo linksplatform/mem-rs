@@ -1,0 +1,9 @@
+(function() {
+    const implementors = Object.fromEntries([["platform_mem",[["impl <a class=\"trait\" href=\"https://doc.rust-lang.org/1.100.1/core/clone/trait.Clone.html\" title=\"trait core::clone::Clone\">Clone</a> for <a class=\"struct\" href=\"platform_mem/map/struct.Memmap2.html\" title=\"struct platform_mem::map::Memmap2\">Memmap2</a>",0],["impl <a class=\"trait\" href=\"https://doc.rust-lang.org/1.100.1/core/clone/trait.Clone.html\" title=\"trait core::clone::Clone\">Clone</a> for <a class=\"struct\" href=\"platform_mem/map/struct.Native.html\" title=\"struct platform_mem::map::Native\">Native</a>",0],["impl&lt;M&gt; <a class=\"trait\" href=\"https://doc.rust-lang.org/1.100.1/core/clone/trait.Clone.html\" title=\"trait core::clone::Clone\">Clone</a> for <a class=\"struct\" href=\"platform_mem/shared/struct.Shared.html\" title=\"struct platform_mem::shared::Shared\">Shared</a>&lt;M&gt;",0],["impl&lt;M&gt; <a class=\"trait\" href=\"https://doc.rust-lang.org/1.100.1/core/clone/trait.Clone.html\" title=\"trait core::clone::Clone\">Clone</a> for <a class=\"struct\" href=\"platform_mem/shared/struct.WeakShared.html\" title=\"struct platform_mem::shared::WeakShared\">WeakShared</a>&lt;M&gt;",0],["impl&lt;V&gt; <a class=\"trait\" href=\"https://doc.rust-lang.org/1.100.1/core/clone/trait.Clone.html\" title=\"trait core::clone::Clone\">Clone</a> for <a class=\"struct\" href=\"platform_mem/file_mapped/struct.Flusher.html\" title=\"struct platform_mem::file_mapped::Flusher\">Flusher</a>&lt;V&gt;",0]]]]);
+    if (window.register_implementors) {
+        window.register_implementors(implementors);
+    } else {
+        window.pending_implementors = implementors;
+    }
+})()
+//{"start":59,"fragment_lengths":[1463]}

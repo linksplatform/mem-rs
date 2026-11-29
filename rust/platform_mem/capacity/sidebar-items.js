@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MIN_PAGE_SIZE"],"fn":["bytes_of","grown","page_elements","page_size","round_up"]};

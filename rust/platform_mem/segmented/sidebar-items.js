@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["locate"],"struct":["Segmented"],"trait":["SegmentFactory"]};

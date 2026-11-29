@@ -1,2 +1,2 @@
-createSrcSidebar('[["platform_mem",["",[],["alloc.rs","file_mapped.rs","lib.rs","raw_mem.rs","raw_place.rs","utils.rs"]]]]');
-//{"start":19,"fragment_lengths":[102]}
+createSrcSidebar('[["platform_mem",["",[["map",[],["native.rs"]]],["access.rs","alloc.rs","array_mem.rs","capacity.rs","file_array.rs","file_mapped.rs","lib.rs","map.rs","raw_mem.rs","raw_place.rs","resizable.rs","segmented.rs","shared.rs","utils.rs","virtual_mem.rs"]]]]');
+//{"start":19,"fragment_lengths":[251]}

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["byte_offset","read_at","read_exact_at","write_all_at","write_at"],"struct":["FileArray"]};

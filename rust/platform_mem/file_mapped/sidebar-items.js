@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["FileMapped","Flusher","MappedFile","ViewGuard"]};

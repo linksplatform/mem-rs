@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["ArrayMem"],"trait":["Slots"],"type":["InlineMem","SliceMem"]};
