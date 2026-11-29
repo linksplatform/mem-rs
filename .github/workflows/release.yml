@@ -359,9 +359,6 @@ jobs:
       - name: Configure git
         run: rust-script scripts/git-config.rs
 
-      - name: Collect changelog fragments
-        run: rust-script scripts/collect-changelog.rs
-
       - name: Version and commit
         id: version
         env:

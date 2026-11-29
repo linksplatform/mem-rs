@@ -173,69 +173,71 @@ fn strip_frontmatter(content: &str) -> String {
     }
 }
 
-fn collect_changelog(changelog_dir: &str, changelog_file: &str, version: &str) {
+fn collect_changelog(changelog_dir: &str, changelog_file: &str, version: &str) -> Result<(), String> {
     let dir_path = Path::new(changelog_dir);
-    if !dir_path.exists() {
-        return;
-    }
-
-    let mut files: Vec<_> = match fs::read_dir(dir_path) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().map_or(false, |ext| ext == "md")
-                    && p.file_name().map_or(false, |name| name != "README.md")
-            })
-            .collect(),
-        Err(_) => return,
+    let entries = match fs::read_dir(dir_path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Could not read {changelog_dir}: {error}")),
     };
+    let mut files: Vec<_> = entries
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("Could not list {changelog_dir}: {error}"))?
+        .into_iter()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "md")
+                && path.file_name().is_some_and(|name| name != "README.md")
+        })
+        .collect();
 
     if files.is_empty() {
-        return;
+        return Ok(());
     }
 
     files.sort();
 
     let fragments: Vec<String> = files
         .iter()
-        .filter_map(|f| fs::read_to_string(f).ok())
-        .map(|c| strip_frontmatter(&c))
-        .filter(|c| !c.is_empty())
-        .collect();
+        .map(|path| {
+            fs::read_to_string(path)
+                .map(|content| strip_frontmatter(&content))
+                .map_err(|error| format!("Could not read {}: {error}", path.display()))
+        })
+        .collect::<Result<_, _>>()?;
+    let fragments: Vec<_> = fragments.into_iter().filter(|body| !body.is_empty()).collect();
 
-    if fragments.is_empty() {
-        return;
+    if !fragments.is_empty() {
+        let date_str = Utc::now().format("%Y-%m-%d");
+        let new_entry = format!("\n## [{version}] - {date_str}\n\n{}\n", fragments.join("\n\n"));
+        let mut content = match fs::read_to_string(changelog_file) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("Could not read {changelog_file}: {error}")),
+        };
+
+        let prefix_len = content
+            .split_inclusive('\n')
+            .take_while(|line| !line.starts_with("## ["))
+            .map(str::len)
+            .sum();
+        content.insert_str(prefix_len, &new_entry);
+        fs::write(changelog_file, content)
+            .map_err(|error| format!("Could not write {changelog_file}: {error}"))?;
     }
 
-    let date_str = Utc::now().format("%Y-%m-%d").to_string();
-    let new_entry = format!("\n## [{}] - {}\n\n{}\n", version, date_str, fragments.join("\n\n"));
-
-    if Path::new(changelog_file).exists() {
-        let mut content = fs::read_to_string(changelog_file).unwrap_or_default();
-        let lines: Vec<&str> = content.lines().collect();
-        let mut insert_index = None;
-
-        for (i, line) in lines.iter().enumerate() {
-            if line.starts_with("## [") {
-                insert_index = Some(i);
-                break;
-            }
-        }
-
-        if let Some(idx) = insert_index {
-            let mut new_lines: Vec<String> = lines[..idx].iter().map(|s| s.to_string()).collect();
-            new_lines.push(new_entry.clone());
-            new_lines.extend(lines[idx..].iter().map(|s| s.to_string()));
-            content = new_lines.join("\n");
-        } else {
-            content.push_str(&new_entry);
-        }
-
-        fs::write(changelog_file, content).expect("Failed to write changelog");
+    // Keep the changelog entry and its consumed fragments in the same release commit.
+    let status = Command::new("git")
+        .args(["rm", "--"])
+        .args(&files)
+        .status()
+        .map_err(|error| format!("Could not run git rm: {error}"))?;
+    if !status.success() {
+        return Err(format!("Could not stage removal of changelog fragments: {status}"));
     }
 
     println!("Collected {} changelog fragment(s)", files.len());
+    Ok(())
 }
 
 fn main() {
@@ -296,10 +298,16 @@ fn main() {
     }
 
     // Collect changelog fragments
-    collect_changelog(&changelog_dir, &changelog_file, &new_version);
+    if let Err(error) = collect_changelog(&changelog_dir, &changelog_file, &new_version) {
+        eprintln!("Error collecting changelog: {error}");
+        exit(1);
+    }
 
     // Stage Cargo.toml and CHANGELOG.md
-    let _ = exec("git", &["add", &cargo_toml, &changelog_file]);
+    if let Err(error) = exec("git", &["add", &cargo_toml, &changelog_file]) {
+        eprintln!("Error staging release files: {error}");
+        exit(1);
+    }
 
     // Check if there are changes to commit
     if exec_check("git", &["diff", "--cached", "--quiet"]) {
