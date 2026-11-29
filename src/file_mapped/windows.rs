@@ -56,7 +56,10 @@ impl SparseControls {
         input_size: u32,
     ) -> io::Result<()> {
         let handle = file.as_raw_handle();
-        let mut operation = OVERLAPPED { hEvent: self.0.as_raw_handle(), ..OVERLAPPED::default() };
+        // The low bit suppresses notifications on any completion port the
+        // caller attached to this file. Only our event receives completion.
+        let event = self.0.as_raw_handle().map_addr(|addr| addr | 1);
+        let mut operation = OVERLAPPED { hEvent: event, ..OVERLAPPED::default() };
         let mut transferred = 0;
         // SAFETY: callers provide the expected input buffer for the control
         // code. Both buffers, the file and the event stay live until any

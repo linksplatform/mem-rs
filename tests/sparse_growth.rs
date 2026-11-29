@@ -17,9 +17,8 @@ fn assert_sparse(path: &Path) -> Result<()> {
     #[cfg(target_os = "linux")]
     let allocated = std::os::unix::fs::MetadataExt::blocks(&metadata) * 512;
     #[cfg(windows)]
-    let allocated = match windows_allocated_bytes(&file, path)? {
-        Some(bytes) => bytes,
-        None => return Ok(()),
+    let Some(allocated) = windows_allocated_bytes(&file, path)? else {
+        return Ok(());
     };
     assert!(allocated < 1024 * 1024, "allocated {allocated} bytes for a 32 MiB file");
     Ok(())
@@ -115,7 +114,7 @@ fn zeroed_growth_after_reserving_stays_sparse() -> Result<()> {
     mem.grow_zeroable(WRITTEN)?.fill([42; 8]);
     let tail = mem.grow_zeroable(RECORDS - WRITTEN)?;
     assert!(tail.iter().all(|record| *record == [0; 8]));
-    assert_eq!(mem[..WRITTEN], [[42; 8]; WRITTEN]);
+    assert!(mem[..WRITTEN].iter().all(|record| *record == [42; 8]));
     mem.close()?;
     assert_sparse(file.path())
 }
