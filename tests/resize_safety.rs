@@ -118,8 +118,6 @@ fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {
 
     let mut mem = FileMapped::<u64>::new(file)?;
     mem.grow_filled(4, 42)?;
-    // The Windows file is pre-sized, so its prefix is adopted as initialized.
-    mem.allocated_mut().copy_from_slice(&[42; 4]);
 
     assert!(matches!(mem.shrink(2), Err(platform_mem::Error::System(_))));
     assert_eq!(mem.allocated(), &[42; 2]);

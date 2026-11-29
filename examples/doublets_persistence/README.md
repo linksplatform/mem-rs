@@ -7,6 +7,9 @@ and verifies a second reopen. The temporary store is removed on exit.
 
 Doublets 0.21.0 requests `platform-mem` 0.4. The example's unpublished
 compatibility package satisfies that dependency and re-exports the checkout.
+Doublets grows its mapping in stages. The example's `LinkFile` adapter
+explicitly preserves complete records during those stages using the pinned
+`LinkPart<u32>` layout.
 
 Run from the repository root:
 

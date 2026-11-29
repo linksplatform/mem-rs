@@ -1,9 +1,9 @@
-//! Regression tests for preserving file data through the default growth helpers.
+//! Regression tests for explicitly adopting and extending stored file data.
 
 use platform_mem::{ErasedMem, FileMapped, RawMem, Resizable, Result, View};
 
 #[test]
-fn grow_filled_preserves_data_after_reopen() -> Result<()> {
+fn grow_filled_appends_after_open_adopts_stored_data() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("filled.bin");
     {
@@ -12,13 +12,14 @@ fn grow_filled_preserves_data_after_reopen() -> Result<()> {
         mem.allocated_mut()[1] = 123;
     }
 
-    let mut mem = FileMapped::<u32>::from_path(&path)?;
-    assert_eq!(mem.grow_filled(3, 99)?, &[42, 123, 42]);
+    let mut mem = FileMapped::<u32>::open(&path)?;
+    assert_eq!(mem.grow_filled(3, 99)?, &[99; 3]);
+    assert_eq!(&mem.allocated()[..3], &[42, 123, 42]);
     Ok(())
 }
 
 #[test]
-fn grow_zeroed_preserves_data_after_reopen() -> Result<()> {
+fn grow_zeroed_appends_after_open_adopts_stored_data() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("zeroed.bin");
     {
@@ -26,9 +27,10 @@ fn grow_zeroed_preserves_data_after_reopen() -> Result<()> {
         mem.grow_from_slice(&[42, 123, 42])?;
     }
 
-    let mut mem = FileMapped::<u32>::from_path(&path)?;
+    let mut mem = FileMapped::<u32>::open(&path)?;
     // SAFETY: every u32 bit pattern, including zero, is valid.
-    assert_eq!(unsafe { mem.grow_zeroed(3)? }, &[42, 123, 42]);
+    assert_eq!(unsafe { mem.grow_zeroed(3)? }, &[0; 3]);
+    assert_eq!(&mem.allocated()[..3], &[42, 123, 42]);
     Ok(())
 }
 
@@ -42,9 +44,9 @@ fn grow_filled_initializes_only_the_new_tail() -> Result<()> {
         std::fs::write(&path, bytes)?;
 
         let mut mem = FileMapped::<u32>::from_path(&path)?;
-        let grown = mem.grow_filled(count + 5, 99)?;
-        assert_eq!(&grown[..count], vec![42; count]);
-        assert_eq!(&grown[count..], &[99; 5]);
+        assert_eq!(mem.adopt_stored()?, vec![42; count]);
+        assert_eq!(mem.grow_filled(5, 99)?, &[99; 5]);
+        assert_eq!(&mem.allocated()[..count], vec![42; count]);
     }
     Ok(())
 }
@@ -57,16 +59,16 @@ fn grow_zeroed_initializes_only_the_new_tail() -> Result<()> {
         std::fs::write(&path, 42u32.to_ne_bytes().repeat(count))?;
 
         let mut mem = FileMapped::<u32>::from_path(&path)?;
+        assert_eq!(mem.adopt_stored()?, vec![42; count]);
         // SAFETY: u32 permits zero initialization.
-        let grown = unsafe { mem.grow_zeroed(count + 5)? };
-        assert_eq!(&grown[..count], vec![42; count]);
-        assert_eq!(&grown[count..], &[0; 5]);
+        assert_eq!(unsafe { mem.grow_zeroed(5)? }, &[0; 5]);
+        assert_eq!(&mem.allocated()[..count], vec![42; count]);
     }
     Ok(())
 }
 
 #[test]
-fn repeated_growth_preserves_the_remaining_file_prefix() -> Result<()> {
+fn adoption_after_growth_preserves_the_remaining_stored_data() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("repeated.bin");
     {
@@ -75,11 +77,12 @@ fn repeated_growth_preserves_the_remaining_file_prefix() -> Result<()> {
     }
 
     let mut mem = FileMapped::<u32>::from_path(&path)?;
-    assert_eq!(mem.grow_filled(400, 99)?, &[42; 400]);
-    let grown = mem.grow_filled(629, 99)?;
-    assert_eq!(&grown[..624], &[42; 624]);
-    assert_eq!(&grown[624..], &[99; 5]);
-    assert_eq!(&mem.allocated()[..1024], &[42; 1024]);
+    assert_eq!(mem.grow_filled(400, 99)?, &[99; 400]);
+    assert_eq!(mem.adopt_stored()?, &[42; 624]);
+    assert!(mem.adopt_stored()?.is_empty());
+    assert_eq!(mem.grow_filled(5, 99)?, &[99; 5]);
+    assert_eq!(&mem.allocated()[..400], &[99; 400]);
+    assert_eq!(&mem.allocated()[400..1024], &[42; 624]);
     Ok(())
 }
 
@@ -111,14 +114,15 @@ fn grow_with_only_calls_the_initializer_for_new_elements() -> Result<()> {
     std::fs::write(&path, 42u32.to_ne_bytes().repeat(3))?;
 
     let mut mem = FileMapped::<u32>::from_path(&path)?;
+    assert_eq!(mem.adopt_stored()?, &[42; 3]);
     let mut calls = 0;
-    assert_eq!(mem.grow_with(2, || panic!("persisted elements must be kept"))?, &[42; 2]);
-    let grown = mem.grow_with(4, || {
+    let grown = mem.grow_with(3, || {
         calls += 1;
         calls
     })?;
-    assert_eq!(grown, &[42, 1, 2, 3]);
+    assert_eq!(grown, &[1, 2, 3]);
     assert_eq!(calls, 3);
+    assert_eq!(mem.allocated(), &[42, 42, 42, 1, 2, 3]);
     Ok(())
 }
 
@@ -131,10 +135,11 @@ fn erased_growth_preserves_file_data() -> Result<()> {
         mem.grow_from_slice(&[42, 123, 42])?;
     }
 
-    let mut mem: Box<dyn ErasedMem<Item = u32>> = Box::new(FileMapped::from_path(&path)?);
-    assert_eq!(mem.grow_filled(2, 99)?, &[42, 123]);
+    let mut mem: Box<dyn ErasedMem<Item = u32>> = Box::new(FileMapped::open(&path)?);
+    assert_eq!(mem.grow_filled(2, 99)?, &[99; 2]);
     // SAFETY: u32 permits zero initialization.
-    assert_eq!(unsafe { mem.grow_zeroed(1)? }, &[42]);
+    assert_eq!(unsafe { mem.grow_zeroed(1)? }, &[0]);
+    assert_eq!(&mem.allocated()[..3], &[42, 123, 42]);
     Ok(())
 }
 
@@ -157,7 +162,9 @@ fn partial_file_element_is_initialized_as_a_whole() -> Result<()> {
     std::fs::write(&path, bytes)?;
 
     let mut mem = FileMapped::<u32>::from_path(&path)?;
-    assert_eq!(mem.grow_filled(3, 99)?, &[42, 99, 99]);
+    assert_eq!(mem.adopt_stored()?, &[42]);
+    assert_eq!(mem.grow_filled(2, 99)?, &[99; 2]);
+    assert_eq!(mem.allocated(), &[42, 99, 99]);
     Ok(())
 }
 
@@ -169,7 +176,7 @@ fn zeroed_resize_preserves_complete_items_and_clears_partial_items() -> Result<(
     std::fs::write(&path, bytes)?;
 
     let mut mem = FileMapped::<u32>::from_path(&path)?;
-    assert_eq!(mem.resize_zeroable(1)?, [42]);
+    assert_eq!(mem.adopt_stored()?, &[42; 1024]);
     let all = mem.resize_zeroable(1026)?;
     assert_eq!(all[..1024], [42; 1024]);
     assert_eq!(all[1024..], [0; 2]);
@@ -218,6 +225,7 @@ fn manual_truncation_removes_the_stored_prefix_past_the_new_end() -> Result<()> 
 
     mem.remap(4, 4)?;
     assert_eq!(mem.stored_len(), 1);
+    assert_eq!(mem.adopt_stored()?, [42]);
     assert_eq!(mem.resize(3, 9)?, [42, 9, 9]);
     Ok(())
 }

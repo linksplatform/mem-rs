@@ -17,14 +17,16 @@ fn read_u64s(file: &mut fs::File, count: usize) -> std::io::Result<Vec<u64>> {
 }
 
 #[test]
-fn stored_elements_are_adopted_on_growth() -> Result<()> {
+fn stored_elements_can_be_adopted_before_growth() -> Result<()> {
     let mut file = tempfile::tempfile()?;
     file.write_all(&[1_u64, 2, 3].map(u64::to_ne_bytes).concat())?;
 
     let mut mem = FileMapped::<u64>::new(file)?;
     assert_eq!(mem.stored_len(), 3);
     assert!(mem.view().is_none());
-    assert_eq!(mem.grow_filled(5, 9)?, [1, 2, 3, 9, 9]);
+    assert!(mem.is_empty());
+    assert_eq!(mem.adopt_stored()?, [1, 2, 3]);
+    assert_eq!(mem.grow_filled(2, 9)?, [9, 9]);
     assert_eq!(mem.stored_len(), 5);
     mem.shrink(4)?;
     assert_eq!(mem.stored_len(), 1);

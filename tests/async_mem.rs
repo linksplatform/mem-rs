@@ -51,8 +51,8 @@ async fn test_async_file_mem_persistence_with_growth_initializers() {
     }
 
     {
-        let mut mem = AsyncFileMem::<u64>::from_path(&path).unwrap();
-        mem.grow_filled(515, 99).await.unwrap();
+        let mut mem = AsyncFileMem::<u64>::open(&path).unwrap();
+        mem.grow_filled(3, 99).await.unwrap();
         assert_eq!(mem.get(0).await.unwrap(), Some(123));
         assert_eq!(mem.get(2).await.unwrap(), Some(456));
         assert_eq!(mem.get(511).await.unwrap(), Some(123));
@@ -60,9 +60,9 @@ async fn test_async_file_mem_persistence_with_growth_initializers() {
         mem.shutdown().await.unwrap();
     }
 
-    let mem = AsyncFileMem::<u64>::from_path(&path).unwrap();
+    let mem = AsyncFileMem::<u64>::open(&path).unwrap();
     // SAFETY: u64 permits zero initialization.
-    unsafe { mem.grow_zeroed(518).await.unwrap() };
+    unsafe { mem.grow_zeroed(3).await.unwrap() };
     assert_eq!(mem.get(2).await.unwrap(), Some(456));
     assert_eq!(mem.read_slice(512, 3).await.unwrap(), vec![99; 3]);
     assert_eq!(mem.read_slice(515, 3).await.unwrap(), vec![0; 3]);

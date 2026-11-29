@@ -84,11 +84,10 @@ fn direct_growth_and_reopen_stay_sparse() -> Result<()> {
     mem.close()?;
     assert_sparse(&path)?;
 
-    let mut reopened = FileMapped::<Record>::from_path(&path)?;
-    assert_eq!(reopened.grow_zeroable(500)?, [[42; 8]; 500]);
-    let grown = reopened.grow_zeroable(RECORDS - 500)?;
-    assert_eq!(grown[..500], [[42; 8]; 500]);
-    assert!(grown[500..].iter().all(|record| *record == [0; 8]));
+    let reopened = FileMapped::<Record>::open(&path)?;
+    assert_eq!(reopened.len(), RECORDS);
+    assert!(reopened[..WRITTEN].iter().all(|record| *record == [42; 8]));
+    assert!(reopened[WRITTEN..].iter().all(|record| *record == [0; 8]));
     reopened.sync()?;
     assert_sparse(&path)
 }

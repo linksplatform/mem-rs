@@ -56,6 +56,47 @@ fn file_growth_after_a_panicking_fill() -> Result<()> {
 }
 
 #[test]
+fn file_growth_reinitializes_bool_slots() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bools.bin");
+    std::fs::write(&path, [1, 2, 2])?;
+
+    let mut mem = FileMapped::<bool>::from_path(&path)?;
+    // Check a valid on-disk bool first so the old behavior fails before
+    // reaching the bytes that would be invalid to read as bools.
+    assert_eq!(mem.grow_filled(1, false)?, [false]);
+    assert_eq!(mem.grow_zeroable(2)?, [false, false]);
+    Ok(())
+}
+
+#[test]
+fn file_growth_reinitializes_string_slots_after_reopen() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("strings.bin");
+    let mut mem = FileMapped::<String>::from_path(&path)?;
+    mem.grow_with(2, || String::from("previous allocation"))?;
+    mem.close()?;
+
+    let mut mem = FileMapped::<String>::from_path(&path)?;
+    // SAFETY: the callback writes the full region. Check the prefix count
+    // before growth returns, so a regression panics without dropping stale data.
+    unsafe {
+        mem.grow(1, |inited, (_, slots)| {
+            assert_eq!(inited, 0);
+            slots[0].write(String::from("fresh"));
+        })?;
+    }
+    let mut calls = 0;
+    mem.grow_with(1, || {
+        calls += 1;
+        String::from("also fresh")
+    })?;
+    assert_eq!(calls, 1);
+    assert_eq!(mem.allocated(), ["fresh", "also fresh"]);
+    Ok(())
+}
+
+#[test]
 fn panicking_fill_drops_each_value_once() -> Result<()> {
     let drops = &AtomicUsize::new(0);
     let mut mem = Global::new();

@@ -113,9 +113,9 @@ fn reopens_file_segments() -> Result<(), Box<dyn std::error::Error>> {
     let mut mem = Segmented::from_segments(512, segments, open);
     assert_eq!((mem.len(), mem.segments().len()), (1000, 2));
     assert!(mem.iter().all(|&value| value == 3));
-    // Elements the files already store are kept, like `FileMapped` does.
     mem.grow_filled(100, 4)?;
     assert_eq!((mem.len(), mem[999]), (1100, 3));
+    assert!(mem.iter().skip(1000).all(|&value| value == 4));
     Ok(())
 }
 
