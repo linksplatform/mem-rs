@@ -297,14 +297,23 @@ fn main() {
         exit(1);
     }
 
+    let lockfile = format!("{rust_root}/Cargo.lock");
+    let mut stage_args = vec!["add", "--", &cargo_toml, &changelog_file];
+    if Path::new(&lockfile).is_file() {
+        if let Err(error) = exec("cargo", &["update", "--workspace", "--manifest-path", &cargo_toml]) {
+            eprintln!("Error updating Cargo.lock: {error}");
+            exit(1);
+        }
+        stage_args.push(&lockfile);
+    }
+
     // Collect changelog fragments
     if let Err(error) = collect_changelog(&changelog_dir, &changelog_file, &new_version) {
         eprintln!("Error collecting changelog: {error}");
         exit(1);
     }
 
-    // Stage Cargo.toml and CHANGELOG.md
-    if let Err(error) = exec("git", &["add", &cargo_toml, &changelog_file]) {
+    if let Err(error) = exec("git", &stage_args) {
         eprintln!("Error staging release files: {error}");
         exit(1);
     }

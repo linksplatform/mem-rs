@@ -193,10 +193,10 @@ jobs:
       - name: Check library feature configurations
         shell: bash
         run: |
-          cargo +1.85.0 check --lib
-          cargo +1.85.0 check --lib --all-features
-          cargo +1.85.0 check --lib --no-default-features
-          cargo +1.85.0 check --lib --no-default-features --features mmap-rs,async
+          cargo +1.85.0 check --lib --locked
+          cargo +1.85.0 check --lib --locked --all-features
+          cargo +1.85.0 check --lib --locked --no-default-features
+          cargo +1.85.0 check --lib --locked --no-default-features --features mmap-rs,async
 
   # === TEST ===
   test:
