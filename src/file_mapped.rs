@@ -193,8 +193,8 @@ impl<V> fmt::Debug for Flusher<V> {
 ///
 /// `M` chooses the [`Mapper`] backend; see [`map`](crate::map).
 ///
-/// The file is guaranteed to be at least [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE)
-/// bytes long to satisfy OS-level mmap requirements.
+/// On opening, the file is extended to at least [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE)
+/// bytes to satisfy OS-level mmap requirements.
 ///
 /// Growth through [`grow_filled`](RawMem::grow_filled),
 /// [`grow_zeroed`](RawMem::grow_zeroed), or [`grow_with`](RawMem::grow_with)
@@ -242,9 +242,10 @@ impl<T> FileMapped<T> {
     /// see [`adopt_stored`](Self::adopt_stored).
     ///
     /// Reopening adopts all complete elements within the file length, which
-    /// can include minimum-size padding or reserved space. Store the length
-    /// separately, as Doublets does in its header, to know how many elements
-    /// are in use.
+    /// can include minimum-size padding or reserved space. Trailing bytes of
+    /// an incomplete element are left on disk and reported through `log` at
+    /// warning level. Store the length separately, as Doublets does in its
+    /// header, to know how many elements are in use.
     ///
     /// ```
     /// use platform_mem::{FileMapped, RawMem};
@@ -317,10 +318,20 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// Grows by every [stored](Self::stored_len) element that is not yet
     /// used, reading them from the file as they are. Plain data accepts any
     /// bytes, so this needs no `unsafe`.
+    ///
+    /// Logs a warning if trailing bytes do not form a complete element.
     pub fn adopt_stored(&mut self) -> Result<&mut [T]>
     where
         T: bytemuck::AnyBitPattern,
     {
+        let element_size = mem::size_of::<T>().max(1) as u64;
+        let trailing = self.stored_bytes % element_size;
+        if trailing != 0 {
+            log::warn!(
+                "ignoring {trailing} trailing bytes of an incomplete {element_size}-byte element in {:?}",
+                self.mapped.file
+            );
+        }
         let addition = self.stored_len().saturating_sub(self.buf.len());
         // SAFETY: the tail is stored in the file, and any bytes are a valid `T`.
         unsafe { self.grow_assumed(addition) }
@@ -404,7 +415,7 @@ impl<T, M: Mapper> FileMapped<T, M> {
     }
 
     /// Drops the elements, syncs the file and closes it, reporting the errors
-    /// that a drop would ignore.
+    /// that a drop would ignore. The file retains its current length.
     pub fn close(mut self) -> io::Result<()> {
         self.buf.truncate(0);
         let result = self.sync();

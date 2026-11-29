@@ -124,10 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`FileMapped::open` adopts every complete stored element at once, including
-any minimum-size padding or reserved space in the file. Applications that
-need the number of elements in use track it themselves, like the
-[doublets persistence example](examples/doublets_persistence):
+`FileMapped::open` adopts every complete stored element at once:
 
 ```rust
 use platform_mem::{FileMapped, RawMem};
@@ -174,6 +171,33 @@ fn main() -> platform_mem::Result<()> {
     Ok(())
 }
 ```
+
+#### On-disk format
+
+`FileMapped<T>` stores the contiguous native-endian bytes of `T` in a
+headerless array. Little-endian hosts write little-endian bytes. Writers and
+readers must agree on the element size, layout, and endianness.
+
+On reopen, the stored length for a non-zero-sized `T` is the file length
+divided by `size_of::<T>()`, rounded down to whole elements. `FileMapped::open`
+and `adopt_stored` emit a warning through `log` about trailing bytes from an
+incomplete element and leave those bytes on disk.
+
+Opening a short file extends it to `MIN_FILE_SIZE` (4096 bytes). The opening
+instance excludes the bytes it just added from its stored length. Fresh
+minimum-size or page padding reads as zero. Closing or dropping the mapping
+keeps the current file length, so a later open counts existing padding and
+reserved space as stored elements. Applications that need the original used
+length can store it in their own metadata, as in the
+[Doublets persistence example](examples/doublets_persistence).
+
+C# `Platform.Memory`'s `FileMappedResizableDirectMemory` truncates the file to
+`UsedCapacity` bytes on disposal. Rust reads an exact array when that length
+is a whole number of matching elements. For example, 24 bytes from three C#
+`ulong` values open as three Rust `u64` values. If C# leaves 26 bytes, Rust
+adopts those three values and warns about the two trailing bytes. When C# opens
+a file written by Rust, its `UsedCapacity` is the entire file length in bytes,
+including any padding. See the [C# fixtures](tests/fixtures/platform-memory).
 
 ### Mmap backends
 
