@@ -14,6 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.7.0] - 2026-11-29
+
+### Fixed
+
+- Serialize `FileArray` appends, extending writes, and resizes so concurrent appends keep distinct indices and their data.
+- Compute `FileArray` byte offsets in `u64` so 32-bit builds can access files past 4 GiB.
+
+### Changed
+
+- `FileArray`, `Shared`, and `AsyncMem` now report `Error::OutOfBounds` for out-of-bounds slice reads.
+
+### Fixed
+- Warn when `FileMapped::open` or `adopt_stored` ignores a trailing partial element.
+
+### Added
+- Document the `FileMapped` layout and test it against fixtures written by C# `Platform.Memory`.
 ## [0.6.3] - 2026-11-29
 
 ### Fixed
