@@ -1,5 +1,5 @@
 #!/usr/bin/env rust-script
-//! Bump version in Cargo.toml and commit changes
+//! Bump the package and README versions and commit changes
 //! Used by the CI/CD pipeline for releases
 //!
 //! Supports both single-language and multi-language repository structures:
@@ -21,6 +21,11 @@ use std::path::Path;
 use std::process::{Command, exit};
 use regex::Regex;
 use chrono::Utc;
+
+#[path = "changelog-entry.rs"]
+mod changelog_entry;
+#[path = "readme-version.rs"]
+mod readme_version;
 
 fn get_arg(name: &str) -> Option<String> {
     let args: Vec<String> = env::args().collect();
@@ -208,20 +213,13 @@ fn collect_changelog(changelog_dir: &str, changelog_file: &str, version: &str) -
     let fragments: Vec<_> = fragments.into_iter().filter(|body| !body.is_empty()).collect();
 
     if !fragments.is_empty() {
-        let date_str = Utc::now().format("%Y-%m-%d");
-        let new_entry = format!("\n## [{version}] - {date_str}\n\n{}\n", fragments.join("\n\n"));
-        let mut content = match fs::read_to_string(changelog_file) {
+        let date = Utc::now().format("%Y-%m-%d").to_string();
+        let content = match fs::read_to_string(changelog_file) {
             Ok(content) => content,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("Could not read {changelog_file}: {error}")),
         };
-
-        let prefix_len = content
-            .split_inclusive('\n')
-            .take_while(|line| !line.starts_with("## ["))
-            .map(str::len)
-            .sum();
-        content.insert_str(prefix_len, &new_entry);
+        let content = changelog_entry::prepend_release(&content, version, &date, &fragments.join("\n\n"));
         fs::write(changelog_file, content)
             .map_err(|error| format!("Could not write {changelog_file}: {error}"))?;
     }
@@ -299,6 +297,16 @@ fn main() {
 
     let lockfile = format!("{rust_root}/Cargo.lock");
     let mut stage_args = vec!["add", "--", &cargo_toml, &changelog_file];
+    let readme = match readme_version::update(&rust_root, &new_version) {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("Error updating README: {error}");
+            exit(1);
+        }
+    };
+    if let Some(path) = &readme {
+        stage_args.push(path);
+    }
     if Path::new(&lockfile).is_file() {
         if let Err(error) = exec("cargo", &["update", "--workspace", "--manifest-path", &cargo_toml]) {
             eprintln!("Error updating Cargo.lock: {error}");
