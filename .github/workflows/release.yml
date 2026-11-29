@@ -176,6 +176,28 @@ jobs:
       - name: Check file size limit
         run: rust-script scripts/check-file-size.rs
 
+  # === MINIMUM SUPPORTED RUST VERSION ===
+  msrv:
+    name: Rust 1.85 library (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Rust 1.85
+        uses: dtolnay/rust-toolchain@1.85.0
+
+      - name: Check library feature configurations
+        shell: bash
+        run: |
+          cargo +1.85.0 check --lib --locked
+          cargo +1.85.0 check --lib --locked --all-features
+          cargo +1.85.0 check --lib --locked --no-default-features
+          cargo +1.85.0 check --lib --locked --no-default-features --features mmap-rs,async
+
   # === TEST ===
   test:
     name: Test (${{ matrix.os }})
@@ -234,8 +256,8 @@ jobs:
   build:
     name: Build Package
     runs-on: ubuntu-latest
-    needs: [lint, test]
-    if: always() && !cancelled() && needs.lint.result == 'success' && needs.test.result == 'success'
+    needs: [lint, msrv, test]
+    if: always() && !cancelled() && needs.lint.result == 'success' && needs.msrv.result == 'success' && needs.test.result == 'success'
     steps:
       - uses: actions/checkout@v6
 
@@ -358,9 +380,6 @@ jobs:
 
       - name: Configure git
         run: rust-script scripts/git-config.rs
-
-      - name: Collect changelog fragments
-        run: rust-script scripts/collect-changelog.rs
 
       - name: Version and commit
         id: version
