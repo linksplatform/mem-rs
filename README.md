@@ -124,10 +124,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`FileMapped::open` adopts every stored element at once. A `FileMapped` keeps
-its file a whole number of pages long, so the stored extent ends with zeros
-after the written elements; applications that need an exact count track it
-themselves, like the
+`FileMapped::open` adopts every complete stored element at once, including
+any minimum-size padding or reserved space in the file. Applications that
+need the number of elements in use track it themselves, like the
 [doublets persistence example](examples/doublets_persistence):
 
 ```rust
@@ -143,6 +142,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+`grow_zeroable` and `resize_zeroable` require `bytemuck::Zeroable`, which
+guarantees that zero bytes are a valid representation of a new element.
+`FileMapped::open` requires `bytemuck::AnyBitPattern` to adopt arbitrary
+persisted bytes. To initialize with a type's default value, pass
+`T::default()` to `grow_filled` or `resize`.
+
+On Unix, `FileMapped` and `TempFile` leave known-zero file extensions
+untouched during zeroed growth, including extensions reserved in advance.
+Complete persisted elements are preserved, and any leftover bytes from an
+incomplete element are cleared. Borrowed and type-erased backends forward
+the operation, and `AsyncMem::grow_zeroable` uses the same backend behavior.
+When the backend cannot guarantee zero bytes, growth initializes the tail
+explicitly.
 
 `flush`, `flush_async`, `flush_range` and `sync` write the elements back
 without closing the file, and a `Flusher` does so from another thread:
@@ -232,6 +245,16 @@ fn main() -> platform_mem::Result<()> {
 ```
 
 ### Capacity
+
+`RawMem::resize`, `resize_with` and `resize_zeroable` take a target element
+count and return the whole initialized slice. The addition-based `grow`
+methods return the added region.
+
+Use `RawMem::raw_view` when a consumer needs to keep a raw pointer to the
+initialized slice. `raw_element` checks an index against the view's length
+without borrowing the slice. Reacquire the view after a resize attempt.
+The caller is responsible for the validity and aliasing of any references
+created from the raw pointers.
 
 Growable backends implement `Resizable`, like `Vec`:
 
