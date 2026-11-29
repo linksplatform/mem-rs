@@ -79,15 +79,30 @@ async fn test_async_file_mem_shrink() {
 }
 
 #[tokio::test]
-async fn test_async_file_mem_grow_zeroed() {
+async fn test_async_file_mem_grow_zeroable() {
     let mem = AsyncFileMem::<u64>::temp().unwrap();
-    unsafe {
-        mem.grow_zeroed(10).await.unwrap();
-    }
+    mem.grow_zeroable(10).await.unwrap();
     assert_eq!(mem.len().await.unwrap(), 10);
     for i in 0..10 {
         assert_eq!(mem.get(i).await.unwrap(), Some(0));
     }
+}
+
+#[cfg(all(target_os = "linux", not(miri)))]
+#[tokio::test]
+async fn async_zeroable_growth_stays_sparse() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::MetadataExt;
+
+    let file = tempfile::tempfile()?;
+    let mem = AsyncFileMem::<[u32; 8]>::from_file(file.try_clone()?)?;
+    mem.grow_zeroable(1 << 20).await?;
+    mem.write_slice(0, vec![[42; 8]; 1_000]).await?;
+    assert_eq!(mem.get((1 << 20) - 1).await?, Some([0; 8]));
+    mem.sync().await?;
+    let metadata = file.metadata()?;
+    assert_eq!(metadata.len(), 32 * 1024 * 1024);
+    assert!(metadata.blocks() * 512 < 1024 * 1024);
+    Ok(())
 }
 
 #[tokio::test]

@@ -17,7 +17,10 @@ use {
         mem::{self, MaybeUninit},
         ops::RangeBounds,
         path::Path,
-        sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+        sync::{
+            Arc, Mutex, MutexGuard, PoisonError, Weak,
+            atomic::{AtomicUsize, Ordering},
+        },
     },
 };
 
@@ -195,23 +198,28 @@ impl<V> fmt::Debug for Flusher<V> {
 /// preserves complete elements present when the file was opened and initializes
 /// only the new tail. Padding added on opening is initialized on first growth.
 /// [`grow_zeroed`](RawMem::grow_zeroed) (and its safe form
-/// [`grow_zeroable`](RawMem::grow_zeroable)) does not write the parts of the
-/// tail that the file already holds as zeros, so growing a large file stays
-/// cheap and sparse. [`open`](Self::open) and
+/// [`grow_zeroable`](RawMem::grow_zeroable)) leaves the known-zero parts of
+/// the tail untouched on Unix, so a large extension can stay sparse. Growth
+/// explicitly clears bytes that could have been written through an exposed
+/// handle, or whose zero initialization the platform cannot guarantee.
+/// [`open`](Self::open) and
 /// [`adopt_stored`](Self::adopt_stored) adopt the stored elements of plain
 /// data without any `unsafe`.
 ///
-/// Every resize keeps the current view until its replacement exists, so a
-/// failed resize leaves the memory usable with its previous contents.
+/// After a resize error the memory remains safe to use. See
+/// [`remap`](Self::remap) for the recovery behavior of each platform.
 pub struct FileMapped<T, M: Mapper = DefaultMapper> {
     buf: RawPlace<T>,
     mapped: Arc<MappedFile<M::View>>,
     // Existing file data plus successfully initialized growth, excluding fresh
     // minimum-size padding. This can exceed the currently mapped region.
     stored_bytes: u64,
-    // Every byte of the file from here on is zero: it is past the length the
-    // file had when opened, every view and every truncation.
+    // Mapping spare capacity doesn't write it. On Unix, bytes beyond this
+    // offset are zero unless a writable handle was exposed there.
     dirty_bytes: u64,
+    // An exposed handle can outlive the current mapping, so truncation does
+    // not reset this bound. A file handle can write anywhere.
+    external_write_end: AtomicUsize,
 }
 
 impl<T> FileMapped<T> {
@@ -230,10 +238,10 @@ impl<T> FileMapped<T> {
     /// Opens (or creates) a file at `path` and adopts its stored elements;
     /// see [`adopt_stored`](Self::adopt_stored).
     ///
-    /// A `FileMapped` keeps its file a whole number of pages long, so
-    /// reopening a file it wrote adopts its whole capacity, zeroed past the
-    /// written elements. Store the length separately, as Doublets does in
-    /// its header, to know how many elements are in use.
+    /// Reopening adopts all complete elements within the file length, which
+    /// can include minimum-size padding or reserved space. Store the length
+    /// separately, as Doublets does in its header, to know how many elements
+    /// are in use.
     ///
     /// ```
     /// use platform_mem::{FileMapped, RawMem};
@@ -277,6 +285,7 @@ impl<T, M: Mapper> FileMapped<T, M> {
             mapped: Arc::new(MappedFile::new(file)),
             stored_bytes,
             dirty_bytes: stored_bytes,
+            external_write_end: AtomicUsize::new(0),
         })
     }
 
@@ -314,21 +323,24 @@ impl<T, M: Mapper> FileMapped<T, M> {
         unsafe { self.grow_assumed(addition) }
     }
 
-    /// The underlying file.
+    /// The underlying file. Access through this handle makes future zeroed
+    /// growth explicitly clear the uninitialized tail.
     ///
     /// # Safety
     /// The file must not be shortened below the mapped region, which would
-    /// make accesses to the mapped elements fault. Nothing may be written
-    /// past [`mapped_bytes`](Self::mapped_bytes) either, because growth
-    /// assumes that the file is still zero there.
+    /// make accesses to the mapped elements fault. Writes must respect the
+    /// validity and aliasing rules of the initialized elements.
     pub unsafe fn file(&self) -> &File {
+        self.external_write_end.store(usize::MAX, Ordering::Relaxed);
         &self.mapped.file
     }
 
     /// The file and view shared with the [`Flusher`]s. It is not handed
     /// out as an `Arc`, which would outlive this borrow and see the elements
-    /// change.
+    /// change. Access through this handle makes future zeroed growth
+    /// explicitly clear the uninitialized tail.
     pub fn mapped(&self) -> &MappedFile<M::View> {
+        self.external_write_end.store(usize::MAX, Ordering::Relaxed);
         &self.mapped
     }
 
@@ -407,6 +419,14 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// Unless the mapper [extends files](Mapper::EXTENDS_FILE), the file
     /// must already be that long.
     pub fn map(&self, bytes: u64) -> io::Result<Option<M::View>> {
+        let view = self.map_view(bytes)?;
+        if let Some(view) = &view {
+            self.external_write_end.fetch_max(view.len(), Ordering::Relaxed);
+        }
+        Ok(view)
+    }
+
+    fn map_view(&self, bytes: u64) -> io::Result<Option<M::View>> {
         let len = usize::try_from(bytes).map_err(|_| io::Error::other(CapacityOverflow))?;
         if len == 0 {
             return Ok(None);
@@ -437,12 +457,16 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// `view` must map this file from its start, so the initialized elements
     /// stay the same.
     pub unsafe fn adopt_view(&mut self, view: Option<M::View>) {
+        self.dirty_bytes = self.dirty_bytes.max(view.as_ref().map_or(0, View::len) as u64);
+        // SAFETY: the caller guarantees the view is of this file.
+        unsafe { self.replace_view(view) };
+    }
+
+    /// The view must map this file from its start.
+    unsafe fn replace_view(&mut self, view: Option<M::View>) {
         let bytes = view.as_ref().map_or(0, View::len);
         let capacity = bytes / mem::size_of::<T>().max(1);
         assert!(capacity >= self.buf.len(), "the view must cover every initialized element");
-        // Writes through the view, even to spare capacity, can reach the
-        // file anywhere in it.
-        self.dirty_bytes = self.dirty_bytes.max(bytes as u64);
         let ptr = {
             // SAFETY: `&mut self` excludes every other user of the view.
             let mut guard = unsafe { self.mapped.view_mut() };
@@ -459,7 +483,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// Records that the file was resized to `file_len` bytes.
     fn resized(&mut self, file_len: u64) {
         // Past the new end, the file reads as zeros when extended again.
-        self.dirty_bytes = self.dirty_bytes.min(file_len).max(self.mapped_bytes());
+        self.dirty_bytes = self.dirty_bytes.min(file_len);
+        self.stored_bytes = self.stored_bytes.min(file_len);
     }
 
     /// Resizes the file to `file_len` bytes and maps its first `map_len`
@@ -500,9 +525,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
         if file_len > old_file_len {
             self.mapped.file.set_len(file_len)?;
         }
-        let view = self.map(map_len)?;
-        // SAFETY: the view maps the file from its start.
-        unsafe { self.adopt_view(view) };
+        let view = self.map_view(map_len)?;
+        // SAFETY: the view maps this file from its start.
+        unsafe { self.replace_view(view) };
         if file_len < old_file_len {
             // The view already stops before `file_len`, so a failed
             // truncation only leaves a longer file.
@@ -518,8 +543,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
     ///
     /// On error, nothing changes.
     pub fn remap_extending(&mut self, map_len: u64) -> io::Result<()> {
-        let view = self.map(map_len)?;
-        // SAFETY: the view maps the file from its start.
+        let view = self.map_view(map_len)?;
+        // SAFETY: the view maps the file from its start. A custom mapper can
+        // have extended the file, so conservatively account for these bytes.
         unsafe { self.adopt_view(view) };
         Ok(())
     }
@@ -537,12 +563,12 @@ impl<T, M: Mapper> FileMapped<T, M> {
         *unsafe { self.mapped.view_mut() } = None;
         let result = self.mapped.file.set_len(file_len).and_then(|()| {
             self.resized(file_len);
-            self.map(map_len)
+            self.map_view(map_len)
         });
         let error = match result {
             Ok(view) => {
-                // SAFETY: the view maps the file from its start.
-                unsafe { self.adopt_view(view) };
+                // SAFETY: the view maps this file from its start.
+                unsafe { self.replace_view(view) };
                 return Ok(());
             }
             Err(error) => error,
@@ -551,9 +577,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
             "failed to remap {:?}, restoring {restore_len} bytes: {error}",
             self.mapped.file
         );
-        match self.map(restore_len) {
-            // SAFETY: the view maps the file from its start.
-            Ok(Some(view)) => unsafe { self.adopt_view(Some(view)) },
+        match self.map_view(restore_len) {
+            // SAFETY: the view maps this file from its start.
+            Ok(Some(view)) => unsafe { self.replace_view(Some(view)) },
             // Nothing is mapped, so detach the elements without dropping
             // them. They stay in the file and the next growth adopts them
             // again as initialized.
@@ -588,6 +614,9 @@ impl<T, M: Mapper> RawMem for FileMapped<T, M> {
             let file_len = self.mapped.file.metadata()?.len().max(bytes);
             self.remap(file_len, bytes)?;
         }
+        // The callback can write the entire requested region, even if it
+        // later panics and leaves the initialized length unchanged.
+        self.dirty_bytes = self.dirty_bytes.max(bytes);
         // SAFETY: the view covers `len` elements, the first `inited` elements
         // of the tail are stored in the file, and the caller initializes the
         // rest with `fill`.
@@ -599,12 +628,15 @@ impl<T, M: Mapper> RawMem for FileMapped<T, M> {
     }
 
     /// Zeroes only the part of the tail that the file may hold as nonzero:
-    /// bytes past everything the file held, mapped or was truncated to are
-    /// zero already, so they are neither written nor made resident.
+    /// known-zero bytes are neither written nor made resident.
     unsafe fn grow_zeroed(&mut self, addition: usize) -> Result<&mut [T]> {
         let size = mem::size_of::<T>() as u64;
         let start = self.buf.len() as u64;
-        let dirty = self.dirty_bytes;
+        let dirty = if cfg!(unix) {
+            self.dirty_bytes.max(self.external_write_end.load(Ordering::Relaxed) as u64)
+        } else {
+            u64::MAX
+        };
         // SAFETY: the caller guarantees that zeroed memory is a valid `T`.
         unsafe {
             self.grow(addition, |inited, (_, uninit)| {

@@ -1,6 +1,6 @@
 //! Regression tests for preserving file data through the default growth helpers.
 
-use platform_mem::{ErasedMem, FileMapped, RawMem, Result};
+use platform_mem::{ErasedMem, FileMapped, RawMem, Resizable, Result, View};
 
 #[test]
 fn grow_filled_preserves_data_after_reopen() -> Result<()> {
@@ -158,5 +158,67 @@ fn partial_file_element_is_initialized_as_a_whole() -> Result<()> {
 
     let mut mem = FileMapped::<u32>::from_path(&path)?;
     assert_eq!(mem.grow_filled(3, 99)?, &[42, 99, 99]);
+    Ok(())
+}
+
+#[test]
+fn zeroed_resize_preserves_complete_items_and_clears_partial_items() -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    let mut bytes = 42u32.to_ne_bytes().repeat(1024);
+    bytes.extend([0xA5; 3]);
+    std::fs::write(&path, bytes)?;
+
+    let mut mem = FileMapped::<u32>::from_path(&path)?;
+    assert_eq!(mem.resize_zeroable(1)?, [42]);
+    let all = mem.resize_zeroable(1026)?;
+    assert_eq!(all[..1024], [42; 1024]);
+    assert_eq!(all[1024..], [0; 2]);
+    all[1025] = 7;
+    assert_eq!(mem.resize_zeroable(1026)?[1025], 7);
+    assert_eq!(mem.resize_zeroable(1)?, [42]);
+    assert_eq!(mem.resize_zeroable(3)?, [42, 0, 0]);
+    assert_eq!(mem.resize(5, 99)?, [42, 0, 0, 99, 99]);
+    Ok(())
+}
+
+#[test]
+fn zeroed_growth_clears_writes_through_a_separate_view() -> Result<()> {
+    let mut mem = FileMapped::<u32>::new(tempfile::tempfile()?)?;
+    mem.set_capacity(8)?;
+    {
+        let mut view = mem.map(32)?.unwrap();
+        View::as_mut_slice(&mut view).fill(0xA5);
+    }
+    assert_eq!(mem.grow_zeroable(8)?, [0; 8]);
+    Ok(())
+}
+
+#[test]
+fn zeroed_growth_clears_a_panicking_initializers_writes() -> Result<()> {
+    let mut mem = FileMapped::<u32>::new(tempfile::tempfile()?)?;
+    mem.set_capacity(8)?;
+    let mut next = 0;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = mem.grow_with(8, || {
+            next += 1;
+            assert!(next < 4, "initializer failed after writing three items");
+            next
+        });
+    }));
+    assert!(result.is_err());
+    assert!(mem.is_empty());
+    assert_eq!(mem.grow_zeroable(8)?, [0; 8]);
+    Ok(())
+}
+
+#[test]
+fn manual_truncation_removes_the_stored_prefix_past_the_new_end() -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    std::fs::write(&path, 42u32.to_ne_bytes().repeat(8))?;
+    let mut mem = FileMapped::<u32>::from_path(&path)?;
+
+    mem.remap(4, 4)?;
+    assert_eq!(mem.stored_len(), 1);
+    assert_eq!(mem.resize(3, 9)?, [42, 9, 9]);
     Ok(())
 }
