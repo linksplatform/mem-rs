@@ -79,11 +79,9 @@ async fn test_async_file_mem_shrink() {
 }
 
 #[tokio::test]
-async fn test_async_file_mem_grow_zeroed() {
+async fn test_async_file_mem_grow_zeroable() {
     let mem = AsyncFileMem::<u64>::temp().unwrap();
-    unsafe {
-        mem.grow_zeroed(10).await.unwrap();
-    }
+    mem.grow_zeroable(10).await.unwrap();
     assert_eq!(mem.len().await.unwrap(), 10);
     for i in 0..10 {
         assert_eq!(mem.get(i).await.unwrap(), Some(0));

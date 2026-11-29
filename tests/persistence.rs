@@ -187,7 +187,7 @@ fn zeroed_growth_clears_writes_through_a_separate_view() -> Result<()> {
     mem.set_capacity(8)?;
     {
         let mut view = mem.map(32)?.unwrap();
-        view.as_mut_slice().fill(0xA5);
+        View::as_mut_slice(&mut view).fill(0xA5);
     }
     assert_eq!(mem.grow_zeroable(8)?, [0; 8]);
     Ok(())
