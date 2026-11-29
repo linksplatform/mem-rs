@@ -247,7 +247,7 @@ where
                 .checked_add(count)
                 .and_then(|end| all.get(offset..end))
                 .map(<[T]>::to_vec)
-                .ok_or(Error::OutOfBounds { index: offset.max(len), len })
+                .ok_or_else(|| Error::OutOfBounds { index: offset.max(len), len })
         })
         .await?
     }
