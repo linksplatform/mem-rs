@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.6.2] - 2026-11-29
+
+### Fixed
+
+- Keep zeroed `FileMapped` growth sparse on Windows filesystems that support sparse ranges.
 ## [0.6.1] - 2026-11-29
 
 ### Fixed
