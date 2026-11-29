@@ -1,7 +1,7 @@
 //! `Shared` memory between threads, over every kind of backend.
 
 use {
-    platform_mem::{FileMapped, Global, RawMem, Resizable, Shared, VirtualMem},
+    platform_mem::{Error, FileMapped, Global, RawMem, Resizable, Shared, VirtualMem},
     std::{panic, thread},
 };
 
@@ -68,9 +68,15 @@ fn elements_and_slices() -> platform_mem::Result<()> {
     assert_eq!(mem.set(5, 8), Err(8));
     mem.write_slice(3, &[4, 5])?;
     assert_eq!(mem.read_slice(0, 5)?, [7, 2, 3, 4, 5]);
-    assert!(mem.read_slice(4, 2).is_err());
-    assert!(mem.read_slice(usize::MAX, 2).is_err());
-    assert!(mem.write_slice(4, &[1, 2]).is_err());
+    assert!(matches!(mem.read_slice(4, 2), Err(Error::OutOfBounds { index: 5, len: 5 })));
+    assert!(matches!(
+        mem.read_slice(usize::MAX, 2),
+        Err(Error::OutOfBounds { index: usize::MAX, len: 5 })
+    ));
+    assert!(matches!(
+        mem.write_slice(4, &[1, 2]),
+        Err(Error::OverGrow { to_grow: 2, available: 1 })
+    ));
     assert_eq!(mem.read_slice(3, 2)?, [4, 5]);
     mem.shrink(2)?;
     assert_eq!(mem.with(|mem| mem.to_vec()), [7, 2, 3]);

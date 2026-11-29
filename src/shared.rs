@@ -138,19 +138,19 @@ impl<M: RawMem> Shared<M> {
     /// Copies of `count` elements starting at `offset`.
     ///
     /// # Errors
-    /// [`OverGrow`](Error::OverGrow) if the range is out of bounds.
+    /// [`OutOfBounds`](Error::OutOfBounds) if the range is out of bounds.
     pub fn read_slice(&self, offset: usize, count: usize) -> Result<Vec<M::Item>>
     where
         M::Item: Clone,
     {
         self.with(|mem| {
             let all = mem.allocated();
-            let available = all.len().saturating_sub(offset);
+            let len = all.len();
             offset
                 .checked_add(count)
                 .and_then(|end| all.get(offset..end))
                 .map(<[_]>::to_vec)
-                .ok_or(Error::OverGrow { to_grow: count, available })
+                .ok_or_else(|| Error::OutOfBounds { index: offset.max(len), len })
         })
     }
 
