@@ -47,6 +47,42 @@ fn failed_extension_keeps_the_old_view() -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn failed_zeroed_growth_restores_a_writable_prefix() -> Result<()> {
+    use platform_mem::{DefaultMapper, Mapper};
+    use std::{fs::File, io};
+
+    struct SizeLimitedMapper;
+
+    impl Mapper for SizeLimitedMapper {
+        type View = <DefaultMapper as Mapper>::View;
+        const NAME: &'static str = "size-limited";
+
+        unsafe fn map_file(file: &File, len: usize) -> io::Result<Self::View> {
+            if len > 4096 {
+                return Err(io::Error::other("test mapping limit"));
+            }
+            // SAFETY: the caller ensures the file covers the requested view.
+            unsafe { DefaultMapper::map_file(file, len) }
+        }
+
+        fn map_anon(len: usize) -> io::Result<Self::View> {
+            DefaultMapper::map_anon(len)
+        }
+    }
+
+    let mut mem = FileMapped::<u64, SizeLimitedMapper>::with_mapper(tempfile::tempfile()?)?;
+    mem.grow_zeroable(2)?.copy_from_slice(&[42, 19]);
+    assert!(matches!(mem.grow_zeroable(2_048), Err(platform_mem::Error::System(err))
+        if err.to_string() == "test mapping limit"));
+    assert_eq!(mem.allocated(), [42, 19]);
+    mem.allocated_mut()[0] = 7;
+    assert_eq!(mem.grow_zeroable(1)?, [0]);
+    assert_eq!(mem.allocated(), [7, 19, 0]);
+    Ok(())
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn failed_truncation_leaves_a_writable_prefix() -> Result<()> {

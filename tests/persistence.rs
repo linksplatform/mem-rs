@@ -185,11 +185,10 @@ fn zeroed_resize_preserves_complete_items_and_clears_partial_items() -> Result<(
 fn zeroed_growth_clears_writes_through_a_separate_view() -> Result<()> {
     let mut mem = FileMapped::<u32>::new(tempfile::tempfile()?)?;
     mem.set_capacity(8)?;
-    {
-        let mut view = mem.map(32)?.unwrap();
-        View::as_mut_slice(&mut view).fill(0xA5);
-    }
+    let mut view = mem.map(32)?.unwrap();
+    View::as_mut_slice(&mut view).fill(0xA5);
     assert_eq!(mem.grow_zeroable(8)?, [0; 8]);
+    assert_eq!(View::as_slice(&view), [0; 32]);
     Ok(())
 }
 

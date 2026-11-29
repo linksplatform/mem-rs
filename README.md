@@ -151,6 +151,7 @@ persisted bytes. To initialize with a type's default value, pass
 
 On Unix, `FileMapped` and `TempFile` leave known-zero file extensions
 untouched during zeroed growth, including extensions reserved in advance.
+On Windows, they use sparse file operations where the filesystem supports them.
 Complete persisted elements are preserved, and any leftover bytes from an
 incomplete element are cleared. Borrowed and type-erased backends forward
 the operation, and `AsyncMem::grow_zeroable` uses the same backend behavior.
