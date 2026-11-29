@@ -181,15 +181,15 @@ async fn async_mem_reports_out_of_bounds_slices() {
 
     let mem = AsyncFileMem::<u64>::temp().unwrap();
     mem.grow_filled(2, 0).await.unwrap();
-    assert!(matches!(
-        mem.read_slice(1, 2).await,
-        Err(Error::OverGrow { to_grow: 2, available: 1 })
-    ));
+    assert!(matches!(mem.read_slice(1, 2).await, Err(Error::OutOfBounds { index: 2, len: 2 })));
     assert!(matches!(
         mem.write_slice(3, vec![1]).await,
         Err(Error::OverGrow { to_grow: 1, available: 0 })
     ));
-    assert!(mem.read_slice(usize::MAX, 2).await.is_err());
+    assert!(matches!(
+        mem.read_slice(usize::MAX, 2).await,
+        Err(Error::OutOfBounds { index: usize::MAX, len: 2 })
+    ));
 }
 
 #[tokio::test]
