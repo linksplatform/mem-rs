@@ -114,9 +114,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Files
 
-`FileMapped` maps a file. Elements the file already stores are kept by
-`grow_filled`, `grow_zeroed` and `grow_with`, which initialize only the new
-tail, and can be adopted as they are with `grow_assumed`:
+`FileMapped::from_path` and `FileMapped::new` start with an empty logical
+slice. `grow_filled`, `grow_with` and `grow_zeroed` initialize every added
+element, overwriting any file bytes in that region.
+
+`FileMapped::open` adopts every complete stored element at once, including
+any minimum-size padding or reserved space in the file. `adopt_stored` does
+the same on an existing mapping. Both require `bytemuck::AnyBitPattern`.
+Applications that need the number of elements in use track it themselves,
+as shown in the [doublets persistence example](examples/doublets_persistence).
+To adopt stored elements as staged growth reaches them, opt in with
+`preserving()`, or with `unsafe preserving_unchecked()` for plain data that
+does not implement `AnyBitPattern`:
 
 ```rust
 use platform_mem::{FileMapped, RawMem};
@@ -124,19 +133,14 @@ use platform_mem::{FileMapped, RawMem};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("data.bin");
-    {
-        let mut mem = FileMapped::<u64>::from_path(&path)?;
-        mem.grow_from_slice(&[1, 2, 3])?;
-    } // Synced and unmapped on drop.
+    FileMapped::<u64>::from_path(&path)?.grow_from_slice(&[1, 2, 3])?;
 
-    let mut mem = FileMapped::<u64>::from_path(&path)?;
-    // SAFETY: the file stores valid `u64`s.
-    assert_eq!(unsafe { mem.grow_assumed(3)? }, [1, 2, 3]);
+    let mut mem = FileMapped::<u64>::from_path(&path)?.preserving();
+    assert_eq!(mem.grow_filled(2, 9)?, [1, 2]);
+    assert_eq!(mem.grow_filled(1, 9)?, [3]);
     Ok(())
 }
 ```
-
-`FileMapped::open` adopts every complete stored element at once:
 
 ```rust
 use platform_mem::{FileMapped, RawMem};
@@ -154,16 +158,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `grow_zeroable` and `resize_zeroable` require `bytemuck::Zeroable`, which
 guarantees that zero bytes are a valid representation of a new element.
-`FileMapped::open` requires `bytemuck::AnyBitPattern` to adopt arbitrary
-persisted bytes. To initialize with a type's default value, pass
-`T::default()` to `grow_filled` or `resize`.
+To initialize with a type's default value, pass `T::default()` to
+`grow_filled` or `resize`. Use `unsafe grow_assumed` only when you can
+guarantee that the requested region contains valid elements.
 
 On Unix, `FileMapped` and `TempFile` leave known-zero file extensions
 untouched during zeroed growth, including extensions reserved in advance.
 On Windows, they use sparse file operations where the filesystem supports them.
-Complete persisted elements are preserved, and any leftover bytes from an
-incomplete element are cleared. Borrowed and type-erased backends forward
-the operation, and `AsyncMem::grow_zeroable` uses the same backend behavior.
+Borrowed and type-erased backends forward the operation, and
+`AsyncMem::grow_zeroable` uses the same backend behavior.
 When the backend cannot guarantee zero bytes, growth initializes the tail
 explicitly.
 

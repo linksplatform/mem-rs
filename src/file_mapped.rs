@@ -203,16 +203,16 @@ impl<V> fmt::Debug for Flusher<V> {
 ///
 /// Growth through [`grow_filled`](RawMem::grow_filled),
 /// [`grow_zeroed`](RawMem::grow_zeroed), or [`grow_with`](RawMem::grow_with)
-/// preserves complete elements present when the file was opened and initializes
-/// only the new tail. Padding added on opening is initialized on first growth.
+/// initializes every added element, overwriting any file data in that region,
+/// because stored bytes are not necessarily valid values of `T`. For types that
+/// accept any bit pattern, [`open`](Self::open) and
+/// [`adopt_stored`](Self::adopt_stored) adopt the stored elements at once, and
+/// [`preserving`](Self::preserving) makes growth adopt them as it reaches them.
 /// [`grow_zeroed`](RawMem::grow_zeroed) (and its safe form
 /// [`grow_zeroable`](RawMem::grow_zeroable)) leaves known-zero bytes untouched
 /// on Unix and uses sparse file operations where supported on Windows.
 /// Growth writes zeros through the view where the platform cannot guarantee
 /// zeros or where an exposed handle may have written to the tail.
-/// [`open`](Self::open) and
-/// [`adopt_stored`](Self::adopt_stored) adopt the stored elements of plain
-/// data without any `unsafe`.
 ///
 /// After a resize error the memory remains safe to use. See
 /// [`remap`](Self::remap) for the recovery behavior of each platform.
@@ -225,6 +225,10 @@ pub struct FileMapped<T, M: Mapper = DefaultMapper> {
     // Bytes from the original file that growth has yet to reach. A logical
     // shrink can invalidate the contiguous prefix before this range.
     unadopted_bytes: Range<u64>,
+    // Whether growth adopts the stored prefix instead of initializing it.
+    // Only set where `T: AnyBitPattern` or the caller vouches for the stored
+    // elements, so they are a valid `T`.
+    preserve_stored: bool,
     // Mapping spare capacity doesn't write it. On Unix, bytes beyond this
     // offset are zero unless a writable handle was exposed there.
     dirty_bytes: u64,
@@ -241,7 +245,8 @@ impl<T> FileMapped<T> {
     }
 
     /// Opens (or creates) a file at `path` and wraps it in a `FileMapped`
-    /// with the [`DefaultMapper`].
+    /// with the [`DefaultMapper`]. The logical slice starts empty. Use
+    /// [`open`](Self::open) to adopt existing elements of plain data.
     pub fn from_path<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         Self::from_path_with_mapper(path)
     }
@@ -285,7 +290,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// writable, mapping it with `M`.
     ///
     /// If the file is shorter than [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE), it
-    /// is extended. Nothing is mapped until the first growth.
+    /// is extended. The logical slice starts empty. Call
+    /// [`adopt_stored`](Self::adopt_stored) to adopt existing elements of plain data.
     pub fn with_mapper(file: File) -> io::Result<Self> {
         let stored_bytes = file.metadata()?.len();
         if stored_bytes < Self::MIN_FILE_SIZE {
@@ -297,13 +303,15 @@ impl<T, M: Mapper> FileMapped<T, M> {
             mapped: Arc::new(MappedFile::new(file)),
             stored_bytes,
             unadopted_bytes: 0..stored_bytes,
+            preserve_stored: false,
             dirty_bytes: stored_bytes,
             external_write_end: AtomicUsize::new(0),
         })
     }
 
     /// Opens (or creates) a file at `path` and wraps it in a `FileMapped`
-    /// mapped with `M`.
+    /// mapped with `M`. The logical slice starts empty. Use
+    /// [`open_with_mapper`](Self::open_with_mapper) to adopt existing elements of plain data.
     pub fn from_path_with_mapper<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         File::options()
             .create(true)
@@ -324,9 +332,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
         Ok(mem)
     }
 
-    /// Grows by every [stored](Self::stored_len) element that is not yet
-    /// used, reading them from the file as they are. Plain data accepts any
-    /// bytes, so this needs no `unsafe`.
+    /// Adopts and returns the remaining complete [stored](Self::stored_len)
+    /// elements, preserving their bytes. This requires a type that accepts any
+    /// bit pattern, so it needs no `unsafe`.
     ///
     /// Logs a warning if trailing bytes do not form a complete element.
     pub fn adopt_stored(&mut self) -> Result<&mut [T]>
@@ -344,6 +352,65 @@ impl<T, M: Mapper> FileMapped<T, M> {
         let addition = self.stored_len().saturating_sub(self.buf.len());
         // SAFETY: the tail is stored in the file, and any bytes are a valid `T`.
         unsafe { self.grow_assumed(addition) }
+    }
+
+    /// Makes growth adopt [stored](Self::stored_len) elements as it reaches
+    /// them, initializing only the elements past the stored prefix.
+    ///
+    /// This suits callers that grow a reopened file in stages, such as a
+    /// Doublets store. It requires a type that accepts any bit pattern, so it
+    /// needs no `unsafe`. Without it, growth initializes every added element.
+    ///
+    /// ```
+    /// use platform_mem::{FileMapped, RawMem};
+    ///
+    /// let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    /// std::fs::write(&path, [1_u64, 2, 3].map(u64::to_ne_bytes).concat())?;
+    ///
+    /// let mut mem = FileMapped::<u64>::from_path(&path)?.preserving();
+    /// assert_eq!(mem.grow_filled(2, 9)?, [1, 2]);
+    /// assert_eq!(mem.grow_filled(2, 9)?, [3, 9]);
+    ///
+    /// let mut mem = FileMapped::<u64>::from_path(&path)?;
+    /// assert_eq!(mem.grow_filled(2, 9)?, [9, 9]);
+    /// # Ok::<_, Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// Types with invalid bit patterns cannot opt in:
+    ///
+    /// ```compile_fail
+    /// use platform_mem::FileMapped;
+    ///
+    /// let mem = FileMapped::<String>::new(tempfile::tempfile()?)?.preserving();
+    /// # Ok::<_, Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn preserving(self) -> Self
+    where
+        T: bytemuck::AnyBitPattern,
+    {
+        // SAFETY: any bytes are a valid `T`.
+        unsafe { self.preserving_unchecked() }
+    }
+
+    /// [`preserving`](Self::preserving) for types that do not implement
+    /// [`AnyBitPattern`](bytemuck::AnyBitPattern), such as plain data from
+    /// another crate.
+    ///
+    /// # Safety
+    /// Every complete element that growth adopts from the file must be a
+    /// valid `T`. Types such as `bool`, `char`, references, or `String` do not
+    /// meet this for arbitrary file contents.
+    #[must_use]
+    pub unsafe fn preserving_unchecked(mut self) -> Self {
+        self.preserve_stored = true;
+        self
+    }
+
+    /// Whether growth adopts stored elements; see
+    /// [`preserving`](Self::preserving).
+    pub fn is_preserving(&self) -> bool {
+        self.preserve_stored
     }
 
     /// The underlying file. Access through this handle makes future zeroed
@@ -388,9 +455,10 @@ impl<T, M: Mapper> FileMapped<T, M> {
         self.mapped.mapped_bytes() as u64
     }
 
-    /// Number of complete elements in the stored prefix. Growth adopts the
-    /// available elements from this prefix before initializing its new tail.
-    /// A logical shrink ends the prefix at the new length.
+    /// Number of complete elements in the stored prefix that
+    /// [`adopt_stored`](Self::adopt_stored) and [preserving](Self::preserving)
+    /// growth adopt. Other growth initializes every added element. A logical
+    /// shrink ends the prefix at the new length.
     pub fn stored_len(&self) -> usize {
         let stored = self.stored_bytes / mem::size_of::<T>().max(1) as u64;
         usize::try_from(stored).unwrap_or(usize::MAX)
@@ -614,8 +682,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
             // SAFETY: the view maps this file from its start.
             Ok(Some(view)) => unsafe { self.replace_view(Some(view)) },
             // Nothing is mapped, so detach the elements without dropping
-            // them. They stay in the file and the next growth adopts them
-            // again as initialized.
+            // them. They stay in the file, and only preserving growth adopts
+            // them again.
             _ => self.buf.forget(),
         }
         Err(error)
@@ -624,7 +692,13 @@ impl<T, M: Mapper> FileMapped<T, M> {
     fn growth_layout(&self, addition: usize) -> Result<(usize, u64, usize)> {
         let len = self.buf.len().checked_add(addition).ok_or(CapacityOverflow)?;
         let bytes = Layout::array::<T>(len).map_err(|_| CapacityOverflow)?.size() as u64;
-        let inited = self.stored_len().saturating_sub(self.buf.len()).min(addition);
+        // Stored bytes are valid only for types that accept any bit pattern,
+        // which `preserving` requires, or as `preserving_unchecked` promises.
+        let inited = if self.preserve_stored {
+            self.stored_len().saturating_sub(self.buf.len()).min(addition)
+        } else {
+            0
+        };
         Ok((len, bytes, inited))
     }
 
@@ -636,8 +710,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
         Ok(())
     }
 
-    /// The view must cover the new length, and `fill` must initialize the
-    /// new elements after the `inited` stored ones.
+    /// The view must cover the new length, the first `inited` added elements
+    /// must be valid, and `fill` must initialize the rest.
     unsafe fn finish_growth(
         &mut self,
         addition: usize,
@@ -649,8 +723,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
         // later panics and leaves the initialized length unchanged.
         self.dirty_bytes = self.dirty_bytes.max(bytes);
         // SAFETY: the view covers `len` elements, the first `inited` elements
-        // of the tail are stored in the file, and the caller initializes the
-        // rest with `fill`.
+        // of the tail are valid stored ones (see `growth_layout`), and the
+        // caller initializes the rest with `fill`.
         let grown = unsafe { self.buf.fill_tail(addition, inited, fill) };
         // Only after `fill` returns: a panicking `fill` keeps the length, and
         // its partially written tail must not be adopted as stored either.
@@ -764,8 +838,8 @@ impl<T, M: Mapper> RawMem for FileMapped<T, M> {
         let len = utils::shrunk_len(self.buf.len(), count);
         let bytes = mem::size_of::<T>() as u64 * len as u64;
 
-        // The tail is about to be dropped, so it must not be adopted as
-        // initialized by a later growth, even if a destructor panics.
+        // Exclude the dropped tail from `adopt_stored` and preserving growth,
+        // even if a destructor panics.
         self.stored_bytes = self.stored_bytes.min(bytes);
         self.buf.truncate(len);
         Ok(())
@@ -809,6 +883,7 @@ impl<T, M: Mapper> fmt::Debug for FileMapped<T, M> {
             .field("mapper", &M::NAME)
             .field("mapped", &self.mapped)
             .field("stored_bytes", &self.stored_bytes)
+            .field("preserve_stored", &self.preserve_stored)
             .field("dirty_bytes", &self.dirty_bytes)
             .finish()
     }

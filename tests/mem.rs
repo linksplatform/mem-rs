@@ -28,7 +28,8 @@ fn yet() -> Result {
     }
 
     unsafe {
-        let mut mem = FileMapped::from_path(FILE)?;
+        // Without `preserving`, growth would report no initialized prefix.
+        let mut mem = FileMapped::<u8>::from_path(FILE)?.preserving();
 
         assert_eq!(b"hello world", mem.grow_assumed(5 + 1 + 5)?); // is size of `hello world`
 

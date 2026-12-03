@@ -152,8 +152,8 @@ fn growth_with_another_view<M: Mapper>() -> Result<()> {
     file.set_len(4_096)?;
     // SAFETY: the file is long enough, and its prefix stays.
     let blocker = unsafe { M::map_file(&file, 4_096) }?;
-    let mut mem = FileMapped::<u64, M>::with_mapper(file)?;
-    // The file holds 512 zeroed elements, which growth adopts.
+    let mut mem = FileMapped::<u64, M>::with_mapper(file)?.preserving();
+    // The file holds 512 zeroed elements, which preserving growth adopts.
     assert_eq!(mem.grow_filled(100_000, 5)?.len(), 100_000);
     assert_eq!(mem[..512], [0; 512]);
     assert!(mem[512..].iter().all(|&x| x == 5));
