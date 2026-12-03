@@ -34,6 +34,15 @@ pub enum Error {
         available: usize,
     },
 
+    /// A requested read is outside the initialized elements.
+    #[error("index {index} is out of bounds for length {len}")]
+    OutOfBounds {
+        /// First out-of-bounds index encountered by the read.
+        index: usize,
+        /// Number of initialized elements.
+        len: usize,
+    },
+
     /// The requested capacity cannot hold the initialized elements, which
     /// must be removed first, for example with [`RawMem::truncate`].
     #[error("can't set the capacity to {requested} elements, {used} are used")]

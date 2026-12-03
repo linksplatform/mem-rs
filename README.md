@@ -4,10 +4,10 @@
 [![Docs.rs](https://docs.rs/platform-mem/badge.svg)](https://docs.rs/platform-mem)
 [![License](https://img.shields.io/crates/l/platform-mem.svg)](LICENSE)
 
-Low-level memory for [LinksPlatform](https://github.com/linksplatform): one
-`RawMem` trait over heap allocations, memory-mapped files, anonymous virtual
-memory, fixed buffers, positional file I/O and memories spread over several
-files or drives. It is the Rust counterpart of the C#
+Low-level memory for [LinksPlatform](https://github.com/linksplatform).
+`RawMem` provides a common API for contiguous memory. The crate also
+supports positional file I/O, segmented storage, and shared and async
+access. It is the Rust counterpart of the C#
 [Platform.Memory](https://github.com/linksplatform/Memory) library and works
 on Linux, Windows and macOS.
 
@@ -15,11 +15,11 @@ on Linux, Windows and macOS.
 
 ```toml
 [dependencies]
-platform-mem = "0.5"
+platform-mem = "0.7.1"
 # Or, for AsyncMem / AsyncFileMem:
-# platform-mem = { version = "0.5", features = ["async"] }
+# platform-mem = { version = "0.7.1", features = ["async"] }
 # Or, mapping with mmap-rs instead of memmap2:
-# platform-mem = { version = "0.5", default-features = false, features = ["mmap-rs"] }
+# platform-mem = { version = "0.7.1", default-features = false, features = ["mmap-rs"] }
 ```
 
 | Feature | Enables |
@@ -43,23 +43,35 @@ The crate works on stable Rust (edition 2024, Rust 1.85 or newer).
 | `TempFile<T>` | Memory-mapped temporary file | `TemporaryFileMappedResizableDirectMemory` |
 | `VirtualMem<T>` | Anonymous virtual memory pages | `VirtualResizableDirectMemory` ([Memory#11]) |
 | `ArrayMem<T, S>`: `InlineMem<T, N>`, `SliceMem<T>`, `VirtualArray<T>`, boxed | Fixed-capacity slots | `ArrayMemory`, non-resizable memory ([Memory#48]) |
-| `FileArray<T>` | File read and written element by element, without mapping | `FileArrayMemory` |
+| `FileArray<T>` | File read and written with positional I/O | `FileArrayMemory` |
 | `Segmented<M, F>` | One array over many memories, e.g. files on several drives | `DistributedDirectMemory` ([Memory#21]) |
-| `Shared<M>` | Any memory shared between threads behind a reader-writer lock | — |
-| `AsyncMem<M>`, `AsyncFileMem<T, M>` | Any memory on a dedicated I/O thread (`async` feature) | — |
+| `Shared<M>`, `WeakShared<M>` | Shared access behind a reader-writer lock and weak handles to it | — |
+| `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread (`async` feature) | — |
 
-| C# interface | Rust |
+| C# interface | Rust for contiguous memory |
 |--------------|------|
 | `IMemory.Size` | `RawMem::len` (and `Resizable::capacity`) |
 | `IArrayMemory<T>` indexer | `Deref<Target = [T]>`: `mem[i]`, `mem.get(i)`, `mem.iter()` |
 | `IDirectMemory.Pointer` | `mem.as_ptr()`, `mem.as_mut_ptr()` |
 | `IResizableDirectMemory.ReservedCapacity` | `Resizable::capacity`, `set_capacity`, `reserve`, `shrink_to_fit` |
 | `IResizableDirectMemory.UsedCapacity` | `RawMem::len`, `grow_*`, `shrink`, `truncate`, `resize` |
-| `DirectMemoryAsArrayMemoryAdapter` ([Memory#22]) | Not needed: every memory is already a slice |
+| `DirectMemoryAsArrayMemoryAdapter` ([Memory#22]) | Built-in slice access on contiguous backends |
 
 ## Usage
 
-Every backend is grown and shrunk through `RawMem` and accessed as a slice:
+`Alloc`, `Global`, `System`, `FileMapped`, `TempFile`, `VirtualMem` and
+`ArrayMem` (including its aliases) implement `RawMem` and dereference to
+slices. Mutable borrows of `RawMem` and boxed or mutably borrowed
+`dyn ErasedMem` also implement `RawMem`. Generic code can use
+`allocated()` and `allocated_mut()` to access the initialized slice.
+
+`FileArray` uses positional reads and writes. `Segmented` indexes and
+iterates across separate segments. `Shared` uses lock guards and closures,
+and `WeakShared` upgrades to a `Shared` while it is still alive.
+`AsyncMem` and `AsyncFileMem` use async methods that run work on the I/O thread.
+
+A contiguous backend such as `Global` supports both `RawMem` growth methods
+and normal slice operations.
 
 ```rust
 use platform_mem::{Global, RawMem};
@@ -79,7 +91,7 @@ fn main() -> platform_mem::Result<()> {
 }
 ```
 
-Code written against `RawMem` works with any backend:
+Generic code can use any implementation of `RawMem`.
 
 ```rust
 use platform_mem::{FileMapped, Global, RawMem, VirtualMem};
@@ -124,10 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`FileMapped::open` adopts every complete stored element at once, including
-any minimum-size padding or reserved space in the file. Applications that
-need the number of elements in use track it themselves, like the
-[doublets persistence example](examples/doublets_persistence):
+`FileMapped::open` adopts every complete stored element at once:
 
 ```rust
 use platform_mem::{FileMapped, RawMem};
@@ -175,13 +184,40 @@ fn main() -> platform_mem::Result<()> {
 }
 ```
 
+#### On-disk format
+
+`FileMapped<T>` stores the contiguous native-endian bytes of `T` in a
+headerless array. Little-endian hosts write little-endian bytes. Writers and
+readers must agree on the element size, layout, and endianness.
+
+On reopen, the stored length for a non-zero-sized `T` is the file length
+divided by `size_of::<T>()`, rounded down to whole elements. `FileMapped::open`
+and `adopt_stored` emit a warning through `log` about trailing bytes from an
+incomplete element and leave those bytes on disk.
+
+Opening a short file extends it to `MIN_FILE_SIZE` (4096 bytes). The opening
+instance excludes the bytes it just added from its stored length. Fresh
+minimum-size or page padding reads as zero. Logical shrink and close
+operations keep the current file length. A later open counts every complete
+element within that length, including existing padding and reserved space.
+Applications can store the original used length in their own metadata.
+See the [Doublets persistence example](examples/doublets_persistence).
+
+C# `Platform.Memory`'s `FileMappedResizableDirectMemory` truncates the file to
+`UsedCapacity` bytes on disposal. Rust reads an exact array when that length
+is a whole number of matching elements. For example, 24 bytes from three C#
+`ulong` values open as three Rust `u64` values. If C# leaves 26 bytes, Rust
+adopts those three values and warns about the two trailing bytes. When C# opens
+a file written by Rust, its `UsedCapacity` is the entire file length in bytes,
+including any padding. See the [C# fixtures](tests/fixtures/platform-memory).
+
 ### Mmap backends
 
 Every mapped type takes a `Mapper` that chooses how pages are mapped:
 `FileMapped<T, M>`, `TempFile<T, M>`, `VirtualMem<T, M>`, `VirtualArray<T, M>`
 and `AsyncFileMem<T, M>`. `M` defaults to `DefaultMapper`, the first enabled
-of `Memmap2`, `MmapRs` and `Native`, and every backend reads and writes the
-same file format:
+of `Memmap2`, `MmapRs` and `Native`. The file-backed types use the same
+file format with every mapper.
 
 ```rust
 use platform_mem::{FileMapped, RawMem, VirtualMem, map::{Mapper, Native}};
@@ -204,9 +240,9 @@ A custom backend implements `Mapper` and the `unsafe` `View` trait.
 
 ### Threads
 
-Every memory is `Send` and `Sync` when its elements are. `Shared` lets many
-threads read and grow the same memory, many readers or one writer at a time,
-and keeps working after a thread panics while holding it:
+`Shared` lets threads read and grow the same memory, with many readers or
+one writer at a time. Its lock remains usable after a thread panics while
+holding it.
 
 ```rust
 use platform_mem::{FileMapped, RawMem, Shared};
@@ -257,7 +293,7 @@ without borrowing the slice. Reacquire the view after a resize attempt.
 The caller is responsible for the validity and aliasing of any references
 created from the raw pointers.
 
-Growable backends implement `Resizable`, like `Vec`:
+For growable contiguous backends, `Resizable` manages reserved capacity.
 
 ```rust
 use platform_mem::{Global, RawMem, Resizable, capacity};
@@ -331,10 +367,10 @@ fn main() -> platform_mem::Result<()> {
 
 ### Async (requires the `async` feature)
 
-`AsyncMem` moves any memory to its own I/O thread, so page faults of a mapped
-file never block async tasks. It needs no particular runtime. `with` runs any
-operation of the backend, and `AsyncFileMem` adds `open`, `flush`, `sync` and
-`flusher`:
+`AsyncMem` moves a `Send + 'static` backend to its own I/O thread so mapped
+file I/O runs off the async executor. It needs no particular runtime.
+`with` runs any operation of the backend, and `AsyncFileMem` adds `open`,
+`flush`, `sync` and `flusher`.
 
 ```rust
 use platform_mem::{AsyncFileMem, RawMem};
@@ -396,12 +432,12 @@ and how this crate handles them:
 | [Memory#93] Shrinking the reserved capacity of an empty memory throws or zero-fills a negative length | `set_capacity` below the current capacity only releases room; growth fills only the new tail (tested in `tests/resizable.rs`) |
 | [Memory#92] C++ heap memory pairs `malloc`/`realloc` with `delete` | `Alloc` allocates, reallocates and frees through one allocator with the matching layout, and keeps the old block if reallocation fails |
 | [Memory#90] Range checks in `ResizableDirectMemoryBase` | `utils::range`, `utils::shrunk_len` and `resizable::check_capacity` check every bound |
-| [Memory#89] `const operator[]` in `IArrayMemory` | `Index` through `Deref` to slices, plus the non-panicking `get` |
+| [Memory#89] `const operator[]` in `IArrayMemory` | Slice indexing on contiguous backends, with backend-specific access methods elsewhere |
 | [Memory#88] `Close()` of the file-mapped memory | `FileMapped::close(self)` consumes the memory, syncs and reports errors; drop does the same |
 | [Memory#87] Capacity rounding overshoots by a page | `capacity::round_up` rounds to the next multiple without adding a page for exact multiples |
 | [Memory#75] Static polymorphism instead of interface inheritance | Generic `RawMem`/`Resizable` traits, with `ErasedMem` for dynamic dispatch |
 | [Memory#48] Non-resizable memory implementations | `ArrayMem`, `InlineMem`, `SliceMem`, `VirtualArray` |
-| [Memory#22] Convert `IArrayMemory` into `IDirectMemory` | Every memory is both a slice and a pointer |
+| [Memory#22] Convert `IArrayMemory` into `IDirectMemory` | Contiguous backends expose slices and raw pointers |
 | [Memory#21] `DistributedDirectMemory` | `Segmented` |
 | [Memory#11] `VirtualResizableDirectMemory` | `VirtualMem`, `VirtualArray` |
 | [Memory#24] (closed) Page size | `capacity::page_size` |

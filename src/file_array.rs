@@ -17,12 +17,17 @@ use {
         marker::PhantomData,
         mem::size_of,
         path::Path,
+        sync::{PoisonError, RwLock},
     },
 };
 
+// On platforms without positional I/O, keep each seek and its I/O together.
+#[cfg(not(any(unix, windows)))]
+static POSITIONAL_IO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Reads up to `buf.len()` bytes from `file` at byte `offset` and returns
 /// how many were read; `0` means the file ends at `offset`. Doesn't move the
-/// cursor on Unix and Windows.
+/// cursor on Unix.
 ///
 /// # Errors
 /// The error of the operating system.
@@ -34,6 +39,7 @@ pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     #[cfg(not(any(unix, windows)))]
     {
         use std::io::{Read, Seek, SeekFrom};
+        let _guard = POSITIONAL_IO_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let mut file = file;
         file.seek(SeekFrom::Start(offset))?;
         file.read(buf)
@@ -42,7 +48,7 @@ pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
 
 /// Writes up to `buf.len()` bytes to `file` at byte `offset`, extending the
 /// file if needed, and returns how many were written. Doesn't move the
-/// cursor on Unix and Windows.
+/// cursor on Unix.
 ///
 /// # Errors
 /// The error of the operating system.
@@ -54,6 +60,7 @@ pub fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<usize> {
     #[cfg(not(any(unix, windows)))]
     {
         use std::io::{Seek, SeekFrom, Write};
+        let _guard = POSITIONAL_IO_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let mut file = file;
         file.seek(SeekFrom::Start(offset))?;
         file.write(buf)
@@ -117,10 +124,12 @@ pub fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result<
 /// # Errors
 /// [`CapacityOverflow`](Error::CapacityOverflow) if it does not fit `u64`.
 pub fn byte_offset<T>(index: usize) -> Result<u64> {
-    index
-        .checked_mul(size_of::<T>())
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or(Error::CapacityOverflow)
+    (index as u64).checked_mul(size_of::<T>() as u64).ok_or(Error::CapacityOverflow)
+}
+
+fn slice_byte_offsets<T>(index: usize, count: usize) -> Result<(u64, u64)> {
+    let end = index.checked_add(count).ok_or(Error::CapacityOverflow)?;
+    Ok((byte_offset::<T>(index)?, byte_offset::<T>(end)?))
 }
 
 /// Elements of `T` stored in a file, read and written one call at a time
@@ -128,8 +137,12 @@ pub fn byte_offset<T>(index: usize) -> Result<u64> {
 ///
 /// The length is the file size divided by the element size; writing past
 /// the end extends the file with zeroed elements, which are valid for any
-/// [`Pod`] type. Every method takes `&self`, so the array can be shared
-/// between threads.
+/// [`Pod`] type.
+///
+/// Threads sharing one array can access in-bounds ranges concurrently.
+/// Changes to the length are exclusive, and each successful append returns
+/// the index it wrote. Callers coordinate accesses to overlapping ranges and
+/// changes made through the underlying file or a separate array themselves.
 ///
 /// ```
 /// use platform_mem::FileArray;
@@ -147,6 +160,7 @@ pub fn byte_offset<T>(index: usize) -> Result<u64> {
 #[doc(alias = "FileArrayMemory")]
 pub struct FileArray<T> {
     file: File,
+    resize: RwLock<()>,
     _marker: PhantomData<T>,
 }
 
@@ -157,7 +171,7 @@ impl<T: Pod> FileArray<T> {
     /// Uses an opened file, which must be readable and writable.
     pub const fn new(file: File) -> Self {
         let () = Self::NOT_ZST;
-        Self { file, _marker: PhantomData }
+        Self { file, resize: RwLock::new(()), _marker: PhantomData }
     }
 
     /// Opens (or creates) the file at `path`, keeping its contents.
@@ -173,7 +187,8 @@ impl<T: Pod> FileArray<T> {
         Ok(Self::new(tempfile::tempfile()?))
     }
 
-    /// The underlying file.
+    /// The underlying file. Access through this handle bypasses the array's
+    /// synchronization.
     pub const fn file(&self) -> &File {
         &self.file
     }
@@ -185,6 +200,11 @@ impl<T: Pod> FileArray<T> {
 
     /// Number of whole elements in the file (C# `Size` counts bytes).
     pub fn len(&self) -> Result<usize> {
+        let _guard = self.resize.read().unwrap_or_else(PoisonError::into_inner);
+        self.file_len()
+    }
+
+    fn file_len(&self) -> Result<usize> {
         let bytes = self.file.metadata()?.len();
         usize::try_from(bytes / size_of::<T>() as u64).map_err(|_| Error::CapacityOverflow)
     }
@@ -197,11 +217,12 @@ impl<T: Pod> FileArray<T> {
     /// The element at `index`, or `None` if it is past the end (C# returns
     /// a default value instead).
     pub fn get(&self, index: usize) -> Result<Option<T>> {
-        if index >= self.len()? {
+        let _guard = self.resize.read().unwrap_or_else(PoisonError::into_inner);
+        if index >= self.file_len()? {
             return Ok(None);
         }
         let mut value = T::zeroed();
-        read_exact_at(&self.file, bytemuck::bytes_of_mut(&mut value), byte_offset::<T>(index)?)?;
+        self.read_slice_at(index, std::slice::from_mut(&mut value))?;
         Ok(Some(value))
     }
 
@@ -213,20 +234,28 @@ impl<T: Pod> FileArray<T> {
 
     /// Appends `value` and returns its index.
     pub fn push(&self, value: T) -> Result<usize> {
-        let index = self.len()?;
-        self.set(index, value)?;
+        let _guard = self.resize.write().unwrap_or_else(PoisonError::into_inner);
+        let index = self.file_len()?;
+        let (offset, _) = slice_byte_offsets::<T>(index, 1)?;
+        write_all_at(&self.file, bytemuck::bytes_of(&value), offset)?;
         Ok(index)
     }
 
     /// Fills `buf` with the elements starting at `index`.
     ///
     /// # Errors
-    /// [`OverGrow`](Error::OverGrow) if the elements are past the end.
+    /// [`OutOfBounds`](Error::OutOfBounds) if any requested element is past
+    /// the end.
     pub fn read_slice(&self, index: usize, buf: &mut [T]) -> Result<()> {
-        let available = self.len()?.saturating_sub(index);
-        if buf.len() > available {
-            return Err(Error::OverGrow { to_grow: buf.len(), available });
+        let _guard = self.resize.read().unwrap_or_else(PoisonError::into_inner);
+        let len = self.file_len()?;
+        if buf.len() > len.saturating_sub(index) {
+            return Err(Error::OutOfBounds { index: index.max(len), len });
         }
+        self.read_slice_at(index, buf)
+    }
+
+    fn read_slice_at(&self, index: usize, buf: &mut [T]) -> Result<()> {
         read_exact_at(&self.file, bytemuck::cast_slice_mut(buf), byte_offset::<T>(index)?)?;
         Ok(())
     }
@@ -234,22 +263,38 @@ impl<T: Pod> FileArray<T> {
     /// Writes `values` starting at `index`, extending the file with zeroed
     /// elements if needed.
     pub fn write_slice(&self, index: usize, values: &[T]) -> Result<()> {
-        byte_offset::<T>(index.checked_add(values.len()).ok_or(Error::CapacityOverflow)?)?;
-        write_all_at(&self.file, bytemuck::cast_slice(values), byte_offset::<T>(index)?)?;
+        let (offset, end) = slice_byte_offsets::<T>(index, values.len())?;
+        let bytes = bytemuck::cast_slice(values);
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        {
+            // A truncation must wait until an in-bounds write has finished.
+            let _guard = self.resize.read().unwrap_or_else(PoisonError::into_inner);
+            if end <= self.file.metadata()?.len() {
+                write_all_at(&self.file, bytes, offset)?;
+                return Ok(());
+            }
+        }
+        let _guard = self.resize.write().unwrap_or_else(PoisonError::into_inner);
+        write_all_at(&self.file, bytes, offset)?;
         Ok(())
     }
 
     /// Reads every element.
     pub fn to_vec(&self) -> Result<Vec<T>> {
-        let mut values = vec![T::zeroed(); self.len()?];
-        self.read_slice(0, &mut values)?;
+        let _guard = self.resize.read().unwrap_or_else(PoisonError::into_inner);
+        let mut values = vec![T::zeroed(); self.file_len()?];
+        self.read_slice_at(0, &mut values)?;
         Ok(values)
     }
 
     /// Truncates the file or extends it with zeroed elements.
     pub fn set_len(&self, len: usize) -> Result<()> {
+        let offset = byte_offset::<T>(len)?;
         log::trace!("resizing {:?} to {len} elements", self.file);
-        self.file.set_len(byte_offset::<T>(len)?)?;
+        let _guard = self.resize.write().unwrap_or_else(PoisonError::into_inner);
+        self.file.set_len(offset)?;
         Ok(())
     }
 

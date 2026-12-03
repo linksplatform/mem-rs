@@ -18,7 +18,7 @@ use {
         fs::File,
         io,
         mem::{self, MaybeUninit},
-        ops::RangeBounds,
+        ops::{Range, RangeBounds},
         path::Path,
         sync::{
             Arc, Mutex, MutexGuard, PoisonError, Weak,
@@ -187,14 +187,19 @@ impl<V> fmt::Debug for Flusher<V> {
 /// Memory-mapped file storage.
 ///
 /// Elements are stored directly in a memory-mapped region backed by a file.
-/// The file is resized and remapped on each [`grow`](RawMem::grow) or
-/// [`shrink`](RawMem::shrink) call. Data is flushed and synced to disk by
-/// [`sync`](Self::sync), [`close`](Self::close), a [`Flusher`] and on drop.
+/// Growth extends the mapping and file as needed. [`shrink`](RawMem::shrink),
+/// [`truncate`](RawMem::truncate), and [`clear`](RawMem::clear) drop elements
+/// while keeping the mapping and file size. Use
+/// [`set_capacity`](Resizable::set_capacity) or
+/// [`shrink_to_fit`](Resizable::shrink_to_fit) to release unused capacity.
+/// Data is flushed and synced to disk by [`sync`](Self::sync),
+/// [`close`](Self::close), a [`Flusher`] and on drop.
 ///
 /// `M` chooses the [`Mapper`] backend; see [`map`](crate::map).
 ///
-/// The file is guaranteed to be at least [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE)
-/// bytes long to satisfy OS-level mmap requirements.
+/// Opening a file and changing its capacity keep it at least
+/// [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE) bytes long to satisfy OS-level mmap
+/// requirements. [`remap`](Self::remap) provides explicit byte-level control.
 ///
 /// Growth through [`grow_filled`](RawMem::grow_filled),
 /// [`grow_zeroed`](RawMem::grow_zeroed), or [`grow_with`](RawMem::grow_with)
@@ -214,9 +219,12 @@ impl<V> fmt::Debug for Flusher<V> {
 pub struct FileMapped<T, M: Mapper = DefaultMapper> {
     buf: RawPlace<T>,
     mapped: Arc<MappedFile<M::View>>,
-    // Existing file data plus successfully initialized growth, excluding fresh
-    // minimum-size padding. This can exceed the currently mapped region.
+    // The contiguous prefix eligible for adoption on growth. This can exceed
+    // the currently mapped region and excludes fresh minimum-size padding.
     stored_bytes: u64,
+    // Bytes from the original file that growth has yet to reach. A logical
+    // shrink can invalidate the contiguous prefix before this range.
+    unadopted_bytes: Range<u64>,
     // Mapping spare capacity doesn't write it. On Unix, bytes beyond this
     // offset are zero unless a writable handle was exposed there.
     dirty_bytes: u64,
@@ -242,9 +250,10 @@ impl<T> FileMapped<T> {
     /// see [`adopt_stored`](Self::adopt_stored).
     ///
     /// Reopening adopts all complete elements within the file length, which
-    /// can include minimum-size padding or reserved space. Store the length
-    /// separately, as Doublets does in its header, to know how many elements
-    /// are in use.
+    /// can include minimum-size padding or reserved space. Trailing bytes of
+    /// an incomplete element are left on disk and reported through `log` at
+    /// warning level. Store the length separately, as Doublets does in its
+    /// header, to know how many elements are in use.
     ///
     /// ```
     /// use platform_mem::{FileMapped, RawMem};
@@ -287,6 +296,7 @@ impl<T, M: Mapper> FileMapped<T, M> {
             buf: RawPlace::dangling(),
             mapped: Arc::new(MappedFile::new(file)),
             stored_bytes,
+            unadopted_bytes: 0..stored_bytes,
             dirty_bytes: stored_bytes,
             external_write_end: AtomicUsize::new(0),
         })
@@ -317,10 +327,20 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// Grows by every [stored](Self::stored_len) element that is not yet
     /// used, reading them from the file as they are. Plain data accepts any
     /// bytes, so this needs no `unsafe`.
+    ///
+    /// Logs a warning if trailing bytes do not form a complete element.
     pub fn adopt_stored(&mut self) -> Result<&mut [T]>
     where
         T: bytemuck::AnyBitPattern,
     {
+        let element_size = mem::size_of::<T>().max(1) as u64;
+        let trailing = self.stored_bytes % element_size;
+        if trailing != 0 {
+            log::warn!(
+                "ignoring {trailing} trailing bytes of an incomplete {element_size}-byte element in {:?}",
+                self.mapped.file
+            );
+        }
         let addition = self.stored_len().saturating_sub(self.buf.len());
         // SAFETY: the tail is stored in the file, and any bytes are a valid `T`.
         unsafe { self.grow_assumed(addition) }
@@ -368,9 +388,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
         self.mapped.mapped_bytes() as u64
     }
 
-    /// Number of complete elements stored in the file: the data present when
-    /// it was opened plus the initialized growth. Growth adopts this many
-    /// elements instead of initializing them again.
+    /// Number of complete elements in the stored prefix. Growth adopts the
+    /// available elements from this prefix before initializing its new tail.
+    /// A logical shrink ends the prefix at the new length.
     pub fn stored_len(&self) -> usize {
         let stored = self.stored_bytes / mem::size_of::<T>().max(1) as u64;
         usize::try_from(stored).unwrap_or(usize::MAX)
@@ -404,7 +424,7 @@ impl<T, M: Mapper> FileMapped<T, M> {
     }
 
     /// Drops the elements, syncs the file and closes it, reporting the errors
-    /// that a drop would ignore.
+    /// that a drop would ignore. The file retains its current length.
     pub fn close(mut self) -> io::Result<()> {
         self.buf.truncate(0);
         let result = self.sync();
@@ -488,6 +508,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
         // Past the new end, the file reads as zeros when extended again.
         self.dirty_bytes = self.dirty_bytes.min(file_len);
         self.stored_bytes = self.stored_bytes.min(file_len);
+        self.unadopted_bytes.end = self.unadopted_bytes.end.min(file_len);
+        self.unadopted_bytes.start = self.unadopted_bytes.start.min(self.unadopted_bytes.end);
     }
 
     /// Resizes the file to `file_len` bytes and maps its first `map_len`
@@ -633,11 +655,13 @@ impl<T, M: Mapper> FileMapped<T, M> {
         // Only after `fill` returns: a panicking `fill` keeps the length, and
         // its partially written tail must not be adopted as stored either.
         self.stored_bytes = self.stored_bytes.max(bytes);
+        self.unadopted_bytes.start =
+            self.unadopted_bytes.start.max(bytes).min(self.unadopted_bytes.end);
         grown
     }
 
     #[cfg(windows)]
-    fn try_zero_sparse_growth(&mut self, range: std::ops::Range<u64>) -> io::Result<bool> {
+    fn try_zero_sparse_growth(&mut self, range: Range<u64>) -> io::Result<bool> {
         if range.is_empty() {
             return Ok(false);
         }
@@ -734,15 +758,17 @@ impl<T, M: Mapper> RawMem for FileMapped<T, M> {
     }
 
     fn shrink(&mut self, count: usize) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
         let len = utils::shrunk_len(self.buf.len(), count);
         let bytes = mem::size_of::<T>() as u64 * len as u64;
 
         // The tail is about to be dropped, so it must not be adopted as
-        // initialized by a later growth, even if a destructor panics or a
-        // resize below fails.
+        // initialized by a later growth, even if a destructor panics.
         self.stored_bytes = self.stored_bytes.min(bytes);
         self.buf.truncate(len);
-        Ok(self.remap(bytes, bytes)?)
+        Ok(())
     }
 }
 
@@ -751,13 +777,17 @@ impl<T, M: Mapper> Resizable for FileMapped<T, M> {
         self.buf.capacity()
     }
 
-    /// Maps exactly `capacity` elements. The file is extended to cover
-    /// them, and shortened to them only after the stored elements, so a
-    /// smaller capacity never discards stored data.
+    /// Maps exactly `capacity` elements. The file keeps at least
+    /// [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE) bytes and covers the mapping,
+    /// the stored prefix, and any unadopted bytes from opening the file.
     fn set_capacity(&mut self, capacity: usize) -> Result<()> {
         resizable::check_capacity(capacity, self.buf.len())?;
         let bytes = capacity::bytes_of::<T>(capacity)? as u64;
-        Ok(self.remap(bytes.max(self.stored_bytes), bytes)?)
+        let mut file_len = bytes.max(self.stored_bytes).max(Self::MIN_FILE_SIZE);
+        if !self.unadopted_bytes.is_empty() {
+            file_len = file_len.max(self.unadopted_bytes.end);
+        }
+        Ok(self.remap(file_len, bytes)?)
     }
 }
 

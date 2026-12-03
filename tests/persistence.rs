@@ -2,6 +2,69 @@
 
 use platform_mem::{ErasedMem, FileMapped, RawMem, Resizable, Result, View};
 
+fn check_reopened_empty_view(
+    operation: impl FnOnce(&mut FileMapped<u64>) -> Result<()>,
+) -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    {
+        let mut mem = FileMapped::<u64>::open(&path)?;
+        mem.grow_from_slice(&[42, 123, 42])?;
+    }
+
+    let file_len = std::fs::metadata(&path)?.len();
+    let mut mem = FileMapped::<u64>::from_path(&path)?;
+    let stored = mem.stored_len();
+    assert!(mem.is_empty());
+    operation(&mut mem)?;
+    assert_eq!(std::fs::metadata(&path)?.len(), file_len);
+    assert_eq!(mem.stored_len(), stored);
+    assert!(mem.is_empty() && mem.view().is_none());
+    drop(mem);
+
+    let mem = FileMapped::<u64>::open(&path)?;
+    assert_eq!(mem.get(..3), Some(&[42, 123, 42][..]));
+    Ok(())
+}
+
+#[test]
+fn shrink_zero_preserves_reopened_file() -> Result<()> {
+    check_reopened_empty_view(|mem| mem.shrink(0))
+}
+
+#[test]
+fn clear_preserves_reopened_empty_view() -> Result<()> {
+    check_reopened_empty_view(RawMem::clear)
+}
+
+#[test]
+fn truncate_zero_preserves_reopened_empty_view() -> Result<()> {
+    check_reopened_empty_view(|mem| mem.truncate(0))
+}
+
+#[test]
+fn shrink_to_fit_keeps_the_file_tail_that_was_never_adopted() -> Result<()> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    let original_len = 2 * FileMapped::<u64>::MIN_FILE_SIZE;
+    let count = original_len as usize / size_of::<u64>();
+    std::fs::write(&path, 42_u64.to_ne_bytes().repeat(count))?;
+
+    let mut mem = FileMapped::<u64>::from_path(&path)?;
+    assert_eq!(mem.grow_filled(3, 99)?, [42; 3]);
+    mem.shrink(1)?;
+    mem.shrink_to_fit()?;
+    assert_eq!(mem.capacity(), 2);
+    assert_eq!(std::fs::metadata(&path)?.len(), original_len);
+    drop(mem);
+
+    let mut mem = FileMapped::<u64>::open(&path)?;
+    assert_eq!(mem.len(), count);
+    assert!(mem[3..].iter().all(|&value| value == 42));
+    mem.truncate(2)?;
+    mem.shrink_to_fit()?;
+    assert_eq!(std::fs::metadata(&path)?.len(), FileMapped::<u64>::MIN_FILE_SIZE);
+    Ok(())
+}
+
 #[test]
 fn grow_filled_preserves_data_after_reopen() -> Result<()> {
     let dir = tempfile::tempdir()?;

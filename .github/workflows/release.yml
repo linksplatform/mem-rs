@@ -159,6 +159,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check README versions and changelog history
+        run: |
+          rust-script scripts/check-docs.rs
+          rust-script --test scripts/check-docs.rs
+
       - name: Run Clippy
         run: |
           cargo clippy --all-targets --all-features
