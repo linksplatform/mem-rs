@@ -114,7 +114,9 @@ pub trait RawMem {
     ///
     /// The `fill` closure receives `(inited, (initialized_slice, uninitialized_slice))`
     /// where `inited` is the length of the already-initialized prefix of
-    /// `uninitialized_slice`, for example elements loaded from an existing file.
+    /// `uninitialized_slice`, for example stored elements adopted by a
+    /// [`preserving`](crate::FileMapped::preserving) `FileMapped`. The backend
+    /// guarantees that they are valid.
     /// Initializers can preserve that prefix and initialize only the remaining tail.
     ///
     /// # Safety

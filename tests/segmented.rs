@@ -113,9 +113,9 @@ fn reopens_file_segments() -> Result<(), Box<dyn std::error::Error>> {
     let mut mem = Segmented::from_segments(512, segments, open);
     assert_eq!((mem.len(), mem.segments().len()), (1000, 2));
     assert!(mem.iter().all(|&value| value == 3));
-    // Elements the files already store are kept, like `FileMapped` does.
     mem.grow_filled(100, 4)?;
     assert_eq!((mem.len(), mem[999]), (1100, 3));
+    assert!(mem.iter().skip(1000).all(|&value| value == 4));
     Ok(())
 }
 
@@ -156,4 +156,23 @@ fn zero_segment_len_panics() {
 fn locate_splits_indices() {
     assert_eq!(locate(0, 4), (0, 0));
     assert_eq!(locate(9, 4), (2, 1));
+}
+
+#[test]
+fn reopens_preserving_file_segments() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = |segment: usize| dir.path().join(format!("{segment}.bin"));
+    let open = |segment| FileMapped::<u64>::from_path(path(segment)).map(FileMapped::preserving);
+    {
+        let mut mem = Segmented::new(512, open);
+        mem.grow_with(1000, || 3)?;
+    }
+    let mut mem = Segmented::new(512, open);
+    // Preserving segments adopt the stored elements as growth reaches them,
+    // including the zeroed minimum-size padding of the second file.
+    mem.grow_filled(1100, 4)?;
+    assert!(mem.iter().take(1000).all(|&value| value == 3));
+    assert!(mem.iter().skip(1000).take(24).all(|&value| value == 0));
+    assert!(mem.iter().skip(1024).all(|&value| value == 4));
+    Ok(())
 }
