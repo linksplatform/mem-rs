@@ -838,8 +838,8 @@ impl<T, M: Mapper> RawMem for FileMapped<T, M> {
         let len = utils::shrunk_len(self.buf.len(), count);
         let bytes = mem::size_of::<T>() as u64 * len as u64;
 
-        // Exclude the dropped tail from `adopt_stored`, even if a destructor
-        // panics.
+        // Exclude the dropped tail from `adopt_stored` and preserving growth,
+        // even if a destructor panics.
         self.stored_bytes = self.stored_bytes.min(bytes);
         self.buf.truncate(len);
         Ok(())
