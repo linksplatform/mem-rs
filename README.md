@@ -203,6 +203,14 @@ instance excludes the bytes it just added from its stored length. Fresh
 minimum-size or page padding reads as zero. Logical shrink and close
 operations keep the current file length. A later open counts every complete
 element within that length, including existing padding and reserved space.
+
+Use `FileMapped::open_for_exchange` to adopt an existing file for exchange
+with C# or C++. It rejects incomplete elements before extending the file.
+Use `FileMapped::from_path_for_exchange` to start with an empty logical slice.
+Both use whole-page reservations and trim spare capacity on close or drop.
+Existing bytes still awaiting adoption are preserved. Call `close` to
+handle I/O errors, and borrow the current mapping with `view` when you need
+to inspect it. Owning a separate view from `map` can prevent truncation.
 Applications can store the original used length in their own metadata.
 See the [Doublets persistence example](examples/doublets_persistence).
 

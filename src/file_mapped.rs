@@ -235,6 +235,9 @@ pub struct FileMapped<T, M: Mapper = DefaultMapper> {
     // An exposed handle can outlive the current mapping, so truncation does
     // not reset this bound. A file handle can write anywhere.
     external_write_end: AtomicUsize,
+    // An owned view from map() may still cover bytes past the stored length.
+    external_view_end: AtomicUsize,
+    for_exchange: bool,
 }
 
 impl<T> FileMapped<T> {
@@ -294,8 +297,13 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// [`adopt_stored`](Self::adopt_stored) to adopt existing elements of plain data.
     pub fn with_mapper(file: File) -> io::Result<Self> {
         let stored_bytes = file.metadata()?.len();
-        if stored_bytes < Self::MIN_FILE_SIZE {
-            file.set_len(Self::MIN_FILE_SIZE)?;
+        Self::with_stored_bytes(file, stored_bytes, false)
+    }
+
+    fn with_stored_bytes(file: File, stored_bytes: u64, for_exchange: bool) -> io::Result<Self> {
+        let file_len = Self::working_file_len(stored_bytes.max(Self::MIN_FILE_SIZE), for_exchange)?;
+        if file_len > stored_bytes {
+            file.set_len(file_len)?;
         }
         log::debug!("opened {file:?} holding {stored_bytes} bytes, mapped by {}", M::NAME);
         Ok(Self {
@@ -306,20 +314,28 @@ impl<T, M: Mapper> FileMapped<T, M> {
             preserve_stored: false,
             dirty_bytes: stored_bytes,
             external_write_end: AtomicUsize::new(0),
+            external_view_end: AtomicUsize::new(0),
+            for_exchange,
         })
+    }
+
+    fn working_file_len(bytes: u64, for_exchange: bool) -> io::Result<u64> {
+        if !for_exchange {
+            return Ok(bytes);
+        }
+        let page = capacity::page_size() as u64;
+        bytes.div_ceil(page).checked_mul(page).ok_or_else(|| io::Error::other(CapacityOverflow))
+    }
+
+    fn open_file(path: &Path) -> io::Result<File> {
+        File::options().create(true).truncate(false).read(true).write(true).open(path)
     }
 
     /// Opens (or creates) a file at `path` and wraps it in a `FileMapped`
     /// mapped with `M`. The logical slice starts empty. Use
     /// [`open_with_mapper`](Self::open_with_mapper) to adopt existing elements of plain data.
     pub fn from_path_with_mapper<P: AsRef<Path>>(path: P) -> io::Result<Self> {
-        File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)
-            .and_then(Self::with_mapper)
+        Self::with_mapper(Self::open_file(path.as_ref())?)
     }
 
     /// [`open`](FileMapped::open) with the mapper `M`.
@@ -332,18 +348,62 @@ impl<T, M: Mapper> FileMapped<T, M> {
         Ok(mem)
     }
 
+    /// Opens or creates a file for exchange with other implementations of the
+    /// headerless, native-endian format. The logical slice starts empty.
+    ///
+    /// Normal reservations use whole pages. Closing or dropping trims spare
+    /// capacity while preserving any original bytes still awaiting adoption.
+    /// Give the mapping exclusive control of the file and use [`close`](Self::close)
+    /// to handle errors.
+    pub fn from_path_for_exchange<P: AsRef<Path>>(path: P) -> io::Result<Self>
+    where
+        T: bytemuck::AnyBitPattern,
+    {
+        let file = Self::open_file(path.as_ref())?;
+        let stored_bytes = file.metadata()?.len();
+        Self::with_stored_bytes(file, stored_bytes, true)
+    }
+
+    /// Opens a file for exchange and adopts its existing elements. A partial
+    /// element returns [`InvalidData`](io::ErrorKind::InvalidData) before resizing.
+    pub fn open_for_exchange<P: AsRef<Path>>(path: P) -> Result<Self>
+    where
+        T: bytemuck::AnyBitPattern,
+    {
+        let file = Self::open_file(path.as_ref())?;
+        let stored_bytes = file.metadata()?.len();
+        Self::check_element_boundary(stored_bytes)?;
+        let mut mem = Self::with_stored_bytes(file, stored_bytes, true)?;
+        mem.adopt_stored()?;
+        Ok(mem)
+    }
+
+    fn check_element_boundary(bytes: u64) -> io::Result<()> {
+        let size = mem::size_of::<T>().max(1) as u64;
+        if bytes % size == 0 {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("file length {bytes} ends in a partial {size}-byte element"),
+        ))
+    }
+
     /// Adopts and returns the remaining complete [stored](Self::stored_len)
     /// elements, preserving their bytes. This requires a type that accepts any
     /// bit pattern, so it needs no `unsafe`.
     ///
-    /// Logs a warning if trailing bytes do not form a complete element.
+    /// Returns an invalid-data error for a partial element in exchange mode.
+    /// Other mappings log a warning and adopt just the complete elements.
     pub fn adopt_stored(&mut self) -> Result<&mut [T]>
     where
         T: bytemuck::AnyBitPattern,
     {
         let element_size = mem::size_of::<T>().max(1) as u64;
         let trailing = self.stored_bytes % element_size;
-        if trailing != 0 {
+        if self.for_exchange {
+            Self::check_element_boundary(self.stored_bytes)?;
+        } else if trailing != 0 {
             log::warn!(
                 "ignoring {trailing} trailing bytes of an incomplete {element_size}-byte element in {:?}",
                 self.mapped.file
@@ -419,7 +479,8 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// # Safety
     /// The file must not be shortened below the mapped region, which would
     /// make accesses to the mapped elements fault. Writes must respect the
-    /// validity and aliasing rules of the initialized elements.
+    /// validity and aliasing rules of the initialized elements. Independent
+    /// mappings made from this handle must permit this object's resizes and close.
     pub unsafe fn file(&self) -> &File {
         self.external_write_end.store(usize::MAX, Ordering::Relaxed);
         &self.mapped.file
@@ -492,8 +553,11 @@ impl<T, M: Mapper> FileMapped<T, M> {
     }
 
     /// Drops the elements, syncs the file and closes it, reporting the errors
-    /// that a drop would ignore. The file retains its current length.
+    /// that a drop would ignore. Exchange mappings trim spare capacity.
     pub fn close(mut self) -> io::Result<()> {
+        if self.for_exchange {
+            return self.finish_exchange();
+        }
         self.buf.truncate(0);
         let result = self.sync();
         // Nothing is left to sync when `self` is dropped.
@@ -504,15 +568,50 @@ impl<T, M: Mapper> FileMapped<T, M> {
         result
     }
 
+    fn finish_exchange(&mut self) -> io::Result<()> {
+        // After it unmaps, close must not be attempted again by Drop.
+        self.for_exchange = false;
+        let mut length = self.stored_bytes;
+        if !self.unadopted_bytes.is_empty() {
+            length = length.max(self.unadopted_bytes.end);
+        }
+        self.buf.truncate(0);
+        self.buf.forget();
+        let flushed = self.flush();
+        // SAFETY: the initialized elements have been released.
+        *unsafe { self.mapped.view_mut() } = None;
+        flushed?;
+
+        let file = &self.mapped.file;
+        let current_length = file.metadata()?.len();
+        if length < current_length {
+            self.check_external_views(length)?;
+            file.set_len(length)?;
+        }
+        file.sync_all()
+    }
+
+    fn check_external_views(&self, length: u64) -> io::Result<()> {
+        if length < self.external_view_end.load(Ordering::Relaxed) as u64 {
+            return Err(io::Error::other("an independent view may still cover the file tail"));
+        }
+        Ok(())
+    }
+
     /// Maps the first `bytes` bytes of the file, or nothing for zero bytes.
     /// The current view is not changed; see [`adopt_view`](Self::adopt_view).
     ///
     /// Unless the mapper [extends files](Mapper::EXTENDS_FILE), the file
-    /// must already be that long.
+    /// must already be that long. In exchange mode, an owned view prevents
+    /// truncation below its length because the view can outlive the mapping.
+    /// Use [`view`](Self::view) to borrow the current mapping.
     pub fn map(&self, bytes: u64) -> io::Result<Option<M::View>> {
         let view = self.map_view(bytes)?;
         if let Some(view) = &view {
             self.external_write_end.fetch_max(view.len(), Ordering::Relaxed);
+            if self.for_exchange {
+                self.external_view_end.fetch_max(view.len(), Ordering::Relaxed);
+            }
         }
         Ok(view)
     }
@@ -615,6 +714,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// [`remap`](Self::remap) for systems that allow resizing a mapped file.
     pub fn remap_live(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
         let old_file_len = self.mapped.file.metadata()?.len();
+        if file_len < old_file_len {
+            self.check_external_views(file_len)?;
+        }
         if file_len > old_file_len {
             self.mapped.file.set_len(file_len)?;
         }
@@ -647,6 +749,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
     /// a view covers the changed bytes, such as Windows, which refuses to
     /// truncate a mapped file.
     pub fn remap_unmapped(&mut self, file_len: u64, map_len: u64) -> io::Result<()> {
+        if self.for_exchange && file_len < self.mapped.file.metadata()?.len() {
+            self.check_external_views(file_len)?;
+        }
         self.remap_unmapped_with(map_len, |mem| {
             mem.mapped.file.set_len(file_len)?;
             mem.resized(file_len);
@@ -704,8 +809,9 @@ impl<T, M: Mapper> FileMapped<T, M> {
 
     fn map_growth(&mut self, len: usize, bytes: u64) -> io::Result<()> {
         if len > self.buf.capacity() {
-            let file_len = self.mapped.file.metadata()?.len().max(bytes);
-            self.remap(file_len, bytes)?;
+            let map_len = Self::working_file_len(bytes, self.for_exchange)?;
+            let file_len = self.mapped.file.metadata()?.len().max(map_len);
+            self.remap(file_len, map_len)?;
         }
         Ok(())
     }
@@ -747,19 +853,19 @@ impl<T, M: Mapper> FileMapped<T, M> {
             }
         };
 
-        let bytes = range.end;
+        let growth_length = Self::working_file_len(range.end, self.for_exchange)?;
         let old_file_len = self.mapped.file.metadata()?.len();
-        let map_len = self.mapped_bytes().max(bytes);
+        let map_len = self.mapped_bytes().max(growth_length);
         let mut sparse = false;
         // Issue the zeroing operation between views so that memory-mapped
         // access sees the result. Preserve any spare capacity already mapped.
         self.remap_unmapped_with(map_len, |mem| {
             let file = &mem.mapped.file;
-            if bytes > old_file_len {
-                if let Err(error) = file.set_len(bytes) {
+            if growth_length > old_file_len {
+                if let Err(error) = file.set_len(growth_length) {
                     // An extending mapper can still work with another view
                     // of the file present. The mapped fill will zero its tail.
-                    if M::EXTENDS_FILE && map_len == bytes {
+                    if M::EXTENDS_FILE && map_len == growth_length {
                         log::trace!("could not extend {file:?} for sparse growth: {error}");
                         return mem.map_view(map_len);
                     }
@@ -861,12 +967,18 @@ impl<T, M: Mapper> Resizable for FileMapped<T, M> {
         if !self.unadopted_bytes.is_empty() {
             file_len = file_len.max(self.unadopted_bytes.end);
         }
-        Ok(self.remap(file_len, bytes)?)
+        Ok(self.remap(Self::working_file_len(file_len, self.for_exchange)?, bytes)?)
     }
 }
 
 impl<T, M: Mapper> Drop for FileMapped<T, M> {
     fn drop(&mut self) {
+        if self.for_exchange {
+            if let Err(error) = self.finish_exchange() {
+                log::error!("failed to close {:?} on drop: {error}", self.mapped.file);
+            }
+            return;
+        }
         self.buf.truncate(0);
         if self.mapped_bytes() == 0 {
             return;

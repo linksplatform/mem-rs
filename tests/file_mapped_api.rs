@@ -2,10 +2,10 @@
 //! close, and manual remapping.
 
 use {
-    platform_mem::{FileMapped, RawMem, Result, TempFile},
+    platform_mem::{Error, FileMapped, RawMem, Resizable, Result, TempFile, capacity::page_size},
     std::{
         fs,
-        io::{Read, Seek, SeekFrom, Write},
+        io::{ErrorKind, Read, Seek, SeekFrom, Write},
     },
 };
 
@@ -45,6 +45,65 @@ fn sync_and_close_persist_elements() -> Result<()> {
     mem[1] = 50;
     mem.close()?;
     assert_eq!(read_u64s(&mut observer, 3)?, [4, 50, 6]);
+    Ok(())
+}
+
+#[test]
+fn exchange_close_and_drop_store_the_used_bytes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("exchange.bin");
+    let page = page_size();
+    let mut mem = FileMapped::<u64>::from_path_for_exchange(&path)?;
+    mem.set_capacity(page / size_of::<u64>() + 1)?;
+    mem.grow_from_slice(&[1, 2, 0])?;
+    assert_eq!(fs::metadata(&path)?.len(), (2 * page) as u64);
+    mem.close()?;
+    assert_eq!(fs::read(&path)?, [1_u64, 2, 0].map(u64::to_ne_bytes).concat());
+
+    let mut mem = FileMapped::<u64>::open_for_exchange(&path)?;
+    assert_eq!(&mem[..], &[1, 2, 0]);
+    assert_eq!(fs::metadata(&path)?.len(), page as u64);
+    mem.grow_zeroable(page / size_of::<u64>())?;
+    assert_eq!(fs::metadata(&path)?.len(), (2 * page) as u64);
+    mem.clear()?;
+    drop(mem);
+    assert!(fs::read(&path)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn exchange_rejects_partial_elements_and_preserves_a_partly_adopted_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("exchange.bin");
+    let mut original = [1_u64, 2, 0].map(u64::to_ne_bytes).concat();
+    original.push(0x5a);
+    fs::write(&path, &original)?;
+    let error = FileMapped::<u64>::open_for_exchange(&path).unwrap_err();
+    assert!(matches!(error, Error::System(err) if err.kind() == ErrorKind::InvalidData));
+    assert_eq!(fs::read(&path)?, original);
+
+    let mut mem = FileMapped::<u64>::from_path_for_exchange(&path)?.preserving();
+    assert_eq!(mem.grow_filled(1, 9)?, [1]);
+    let error = mem.adopt_stored().unwrap_err();
+    assert!(matches!(error, Error::System(err) if err.kind() == ErrorKind::InvalidData));
+    mem.close()?;
+    assert_eq!(fs::read(&path)?, original);
+    Ok(())
+}
+
+#[test]
+fn exchange_refuses_to_shorten_a_file_under_an_owned_view() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("exchange.bin");
+    let mut mem = FileMapped::<u64>::from_path_for_exchange(&path)?;
+    mem.grow_filled(1, 42)?;
+    let page = page_size() as u64;
+    let view = mem.map(page)?.unwrap();
+    assert!(mem.remap(8, 8).is_err());
+    assert_eq!(&mem[..], &[42]);
+    assert!(mem.close().is_err());
+    assert_eq!(fs::metadata(&path)?.len(), page);
+    drop(view);
     Ok(())
 }
 
