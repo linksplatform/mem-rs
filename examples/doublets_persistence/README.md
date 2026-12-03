@@ -7,6 +7,10 @@ and verifies a second reopen. The temporary store is removed on exit.
 
 Doublets 0.21.0 requests `platform-mem` 0.4. The example's unpublished
 compatibility package satisfies that dependency and re-exports the checkout.
+Doublets grows its mapping in stages. The example opts in to
+`FileMapped::preserving_unchecked`, so growth adopts the stored records
+instead of initializing them again. This relies on the pinned
+`LinkPart<u32>` layout of eight `u32` fields, which accepts any bytes.
 
 Run from the repository root:
 
