@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 <!-- changelog-insert-here -->
+## [0.9.0] - 2026-12-04
+
+### Security
+- Refresh the library and persistence example lockfiles to patched dependency versions and remove the unused, unmaintained `paste` test dependency.
+- Require dependency audits, including informational advisories and yanked versions, before package builds and releases, and verify the committed dependency graph in CI.
+
+### Added
+
+- `FileMapped::close_truncated()` flushes and releases the mapping, truncates the file to the logical element byte length, and syncs it without remapping. This supports headerless native-endian exchange with C# and C++, including empty arrays and short arrays ending in zero. Existing `close()` and drop behavior still preserve the reservation.
+
 ## [0.8.0] - 2026-12-03
 
 ### Fixed

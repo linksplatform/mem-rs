@@ -15,11 +15,11 @@ on Linux, Windows and macOS.
 
 ```toml
 [dependencies]
-platform-mem = "0.8.0"
+platform-mem = "0.9.0"
 # Or, for AsyncMem / AsyncFileMem:
-# platform-mem = { version = "0.8.0", features = ["async"] }
+# platform-mem = { version = "0.9.0", features = ["async"] }
 # Or, mapping with mmap-rs instead of memmap2:
-# platform-mem = { version = "0.8.0", default-features = false, features = ["mmap-rs"] }
+# platform-mem = { version = "0.9.0", default-features = false, features = ["mmap-rs"] }
 ```
 
 | Feature | Enables |
