@@ -146,7 +146,7 @@ fn main() {
 
     // Build the cargo publish command
     let mut cmd = Command::new("cargo");
-    cmd.arg("publish").arg("--allow-dirty");
+    cmd.arg("publish").arg("--locked").arg("--allow-dirty");
 
     if let Some(t) = &token {
         cmd.arg("--token").arg(t);

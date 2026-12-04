@@ -57,6 +57,20 @@ Thank you for your interest in contributing! This document provides guidelines a
    cargo test test_name
    ```
 
+   After changing dependencies, refresh and audit both committed lockfiles:
+
+   ```bash
+   cargo update
+   cargo update --manifest-path examples/doublets_persistence/Cargo.toml
+   cargo install cargo-audit --version 0.23.0 --locked
+   cargo audit --file Cargo.lock --deny warnings
+   cargo audit --file examples/doublets_persistence/Cargo.lock --deny warnings
+   ```
+
+   CI rejects security advisories, unsound or unmaintained dependencies, and
+   yanked versions before building the package or running either release path.
+   Keep the library and example checks on the audited graph with `--locked`.
+
 4. **Add a changelog fragment**
 
    For any user-facing changes, create a changelog fragment:
