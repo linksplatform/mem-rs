@@ -200,11 +200,31 @@ incomplete element and leave those bytes on disk.
 
 Opening a short file extends it to `MIN_FILE_SIZE` (4096 bytes). The opening
 instance excludes the bytes it just added from its stored length. Fresh
-minimum-size or page padding reads as zero. Logical shrink and close
-operations keep the current file length. A later open counts every complete
+minimum-size or page padding reads as zero. Logical shrink, `close()`, and
+drop keep the current file length. A later open counts every complete
 element within that length, including existing padding and reserved space.
 Applications can store the original used length in their own metadata.
 See the [Doublets persistence example](examples/doublets_persistence).
+
+Use `close_truncated()` when the file length must describe the logical array.
+It drops the elements, flushes and releases the mapping, truncates to
+`len() * size_of::<T>()` bytes, and syncs the file without creating another
+mapping. Empty arrays produce empty files. Unused reservation and unadopted
+stored bytes are discarded; adopt the data you want to keep before closing.
+
+```rust
+use platform_mem::{FileMapped, RawMem, Resizable};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    let mut mem = FileMapped::<u64>::from_path(&path)?;
+    mem.set_capacity(512)?;
+    mem.grow_from_slice(&[0x0102_0304_0506_0708, 2, 0])?;
+    mem.close_truncated()?;
+    assert_eq!(std::fs::metadata(&path)?.len(), 24);
+    Ok(())
+}
+```
 
 C# `Platform.Memory`'s `FileMappedResizableDirectMemory` truncates the file to
 `UsedCapacity` bytes on disposal. Rust reads an exact array when that length
@@ -407,7 +427,7 @@ workarounds reuse them instead of copying code:
 | `virtual_mem::{map_anonymous, view_ptr}` | Anonymous page mapping with any `Mapper` |
 | `MappedFile`, `Flusher`, `ViewGuard` | A file with its view, flushed from any thread |
 | `file_array::{read_at, write_at, read_exact_at, write_all_at, byte_offset}` | Positional file I/O on every platform |
-| `FileMapped::{remap, remap_live, remap_extending, remap_unmapped, map, adopt_view, sync, close, stored_len}` | Manual file mapping control |
+| `FileMapped::{remap, remap_live, remap_extending, remap_unmapped, map, adopt_view, sync, close, close_truncated, stored_len}` | Manual file mapping control |
 | `async_mem::{spawn_io_thread, Task, broken_pipe}` | The I/O thread of `AsyncMem` |
 | `segmented::{locate, SegmentFactory}` | Index arithmetic and segment creation of `Segmented` |
 | `impl_slice_access!` | Slice access (`Deref`, `AsRef`, `IntoIterator`) for custom memory types |
@@ -436,7 +456,7 @@ and how this crate handles them:
 | [Memory#92] C++ heap memory pairs `malloc`/`realloc` with `delete` | `Alloc` allocates, reallocates and frees through one allocator with the matching layout, and keeps the old block if reallocation fails |
 | [Memory#90] Range checks in `ResizableDirectMemoryBase` | `utils::range`, `utils::shrunk_len` and `resizable::check_capacity` check every bound |
 | [Memory#89] `const operator[]` in `IArrayMemory` | Slice indexing on contiguous backends, with backend-specific access methods elsewhere |
-| [Memory#88] `Close()` of the file-mapped memory | `FileMapped::close(self)` consumes the memory, syncs and reports errors; drop does the same |
+| [Memory#88] `Close()` of the file-mapped memory | `FileMapped::close(self)` consumes the memory, syncs and reports errors; drop does the same. `close_truncated(self)` also commits the logical byte length |
 | [Memory#87] Capacity rounding overshoots by a page | `capacity::round_up` rounds to the next multiple without adding a page for exact multiples |
 | [Memory#75] Static polymorphism instead of interface inheritance | Generic `RawMem`/`Resizable` traits, with `ErasedMem` for dynamic dispatch |
 | [Memory#48] Non-resizable memory implementations | `ArrayMem`, `InlineMem`, `SliceMem`, `VirtualArray` |
