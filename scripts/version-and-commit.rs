@@ -295,7 +295,6 @@ fn main() {
         exit(1);
     }
 
-    let lockfile = format!("{rust_root}/Cargo.lock");
     let mut stage_args = vec!["add", "--", &cargo_toml, &changelog_file];
     let readme = match readme_version::update(&rust_root, &new_version) {
         Ok(path) => path,
@@ -307,13 +306,24 @@ fn main() {
     if let Some(path) = &readme {
         stage_args.push(path);
     }
-    if Path::new(&lockfile).is_file() {
-        if let Err(error) = exec("cargo", &["update", "--workspace", "--manifest-path", &cargo_toml]) {
-            eprintln!("Error updating Cargo.lock: {error}");
-            exit(1);
+    // The standalone example also locks the local package's version. Preserve
+    // its audited registry resolutions while updating that version for release.
+    let manifests = [
+        cargo_toml.clone(),
+        format!("{rust_root}/examples/doublets_persistence/Cargo.toml"),
+    ];
+    let mut lockfiles = Vec::new();
+    for manifest in &manifests {
+        let lockfile = Path::new(manifest).with_file_name("Cargo.lock");
+        if Path::new(manifest).is_file() && lockfile.is_file() {
+            if let Err(error) = exec("cargo", &["update", "--workspace", "--manifest-path", manifest]) {
+                eprintln!("Error updating {}: {error}", lockfile.display());
+                exit(1);
+            }
+            lockfiles.push(lockfile.to_string_lossy().into_owned());
         }
-        stage_args.push(&lockfile);
     }
+    stage_args.extend(lockfiles.iter().map(String::as_str));
 
     // Collect changelog fragments
     if let Err(error) = collect_changelog(&changelog_dir, &changelog_file, &new_version) {
