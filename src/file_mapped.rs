@@ -192,6 +192,8 @@ impl<V> fmt::Debug for Flusher<V> {
 /// while keeping the mapping and file size. Use
 /// [`set_capacity`](Resizable::set_capacity) or
 /// [`shrink_to_fit`](Resizable::shrink_to_fit) to release unused capacity.
+/// [`close_truncated`](Self::close_truncated) closes the file at exactly the
+/// logical byte length, including lengths below the minimum reservation.
 /// Data is flushed and synced to disk by [`sync`](Self::sync),
 /// [`close`](Self::close), a [`Flusher`] and on drop.
 ///
@@ -493,6 +495,7 @@ impl<T, M: Mapper> FileMapped<T, M> {
 
     /// Drops the elements, syncs the file and closes it, reporting the errors
     /// that a drop would ignore. The file retains its current length.
+    /// See [`close_truncated`](Self::close_truncated) to discard spare bytes.
     pub fn close(mut self) -> io::Result<()> {
         self.buf.truncate(0);
         let result = self.sync();
@@ -502,6 +505,49 @@ impl<T, M: Mapper> FileMapped<T, M> {
         *unsafe { self.mapped.view_mut() } = None;
         log::debug!("closed {:?}", self.mapped.file);
         result
+    }
+
+    /// Drops the elements, flushes and releases the view, truncates the file
+    /// to `len() * size_of::<T>()` bytes, and syncs it to disk.
+    ///
+    /// No replacement mapping is created. The final length can be zero or
+    /// below [`MIN_FILE_SIZE`](Self::MIN_FILE_SIZE). Only the current logical
+    /// elements count: reserved capacity and stored bytes that were never
+    /// adopted are discarded. [`close`](Self::close) and drop keep those bytes.
+    ///
+    /// # Errors
+    /// Returns flush, truncation, or sync errors. The memory is consumed and
+    /// its view released even on error. A flush error leaves the file length
+    /// unchanged; a sync error after truncation leaves the new length in place.
+    /// Other views of the file can prevent truncation on Windows.
+    ///
+    /// ```
+    /// use platform_mem::{FileMapped, RawMem, Resizable};
+    ///
+    /// let path = tempfile::NamedTempFile::new()?.into_temp_path();
+    /// let mut mem = FileMapped::<u64>::from_path(&path)?;
+    /// mem.set_capacity(512)?;
+    /// mem.grow_from_slice(&[0x0102_0304_0506_0708, 2, 0])?;
+    /// mem.close_truncated()?;
+    /// assert_eq!(std::fs::metadata(&path)?.len(), 24);
+    /// let reopened = FileMapped::<u64>::open(&path)?;
+    /// assert_eq!(reopened[..], [0x0102_0304_0506_0708, 2, 0]);
+    /// reopened.close_truncated()?;
+    /// # Ok::<_, Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn close_truncated(mut self) -> io::Result<()> {
+        let bytes = self.buf.len() as u64 * mem::size_of::<T>() as u64;
+        self.buf.truncate(0);
+        let result = self.flush();
+        // Detach before unmapping so Drop cannot access or sync the old view.
+        self.buf.forget();
+        // SAFETY: the elements are forgotten, so nothing uses the view.
+        *unsafe { self.mapped.view_mut() } = None;
+        result?;
+        self.mapped.file.set_len(bytes)?;
+        self.mapped.file.sync_all()?;
+        log::debug!("closed {:?} truncated to {bytes} bytes", self.mapped.file);
+        Ok(())
     }
 
     /// Maps the first `bytes` bytes of the file, or nothing for zero bytes.
