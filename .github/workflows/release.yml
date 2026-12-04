@@ -165,6 +165,7 @@ jobs:
           rust-script --test scripts/check-docs.rs
 
       - name: Check release lockfile synchronization
+        timeout-minutes: 5
         run: python3 experiments/issue-57/test_release_lockfiles.py
 
       - name: Run Clippy
