@@ -195,6 +195,8 @@ jobs:
         timeout-minutes: 5
         run: |
           python3 -Werror -m compileall -q experiments
+          cp README.md "$RUNNER_TEMP/README.md"
+          python3 -Werror experiments/readme_wrap_main.py "$RUNNER_TEMP/README.md"
           python3 experiments/issue-57/test_release_lockfiles.py
 
       - name: Run Clippy
