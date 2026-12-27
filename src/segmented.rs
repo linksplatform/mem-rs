@@ -36,7 +36,7 @@ impl<M, E: Into<Error>, F: FnMut(usize) -> std::result::Result<M, E>> SegmentFac
 /// elements, each a separate memory `M` created on demand by `factory`
 /// with the index of the segment.
 ///
-/// Every segment but the last is full, so an element is found in constant
+/// Every used segment but the last is full, so an element is found in constant
 /// time with [`locate`]. Elements are not contiguous: access them with
 /// [`get`](Self::get), indexing, [`iter`](Self::iter) or the per-segment
 /// [`chunks`](Self::chunks).
@@ -63,6 +63,7 @@ pub struct Segmented<M, F> {
     segments: Vec<M>,
     segment_len: usize,
     factory: F,
+    reserved: usize,
 }
 
 impl<M: RawMem, F: SegmentFactory<M>> Segmented<M, F> {
@@ -72,7 +73,7 @@ impl<M: RawMem, F: SegmentFactory<M>> Segmented<M, F> {
     /// Panics if `segment_len` is zero.
     pub const fn new(segment_len: usize, factory: F) -> Self {
         assert!(segment_len != 0, "segments must hold at least one element");
-        Self { segments: Vec::new(), segment_len, factory }
+        Self { segments: Vec::new(), segment_len, factory, reserved: 0 }
     }
 
     /// Reuses existing `segments`, for example files opened again and grown
@@ -95,7 +96,7 @@ impl<M: RawMem, F: SegmentFactory<M>> Segmented<M, F> {
                 "every segment but the last must hold exactly {segment_len} elements"
             );
         }
-        Self { segments, segment_len, factory }
+        Self { segments, segment_len, factory, reserved: 0 }
     }
 
     /// Returns the segments and the factory.
@@ -110,7 +111,7 @@ impl<M: RawMem, F> Segmented<M, F> {
         self.segment_len
     }
 
-    /// The segments, every one but the last full.
+    /// All segments, including any empty reservations at the end.
     pub fn segments(&self) -> &[M] {
         &self.segments
     }
@@ -118,7 +119,8 @@ impl<M: RawMem, F> Segmented<M, F> {
     /// The segments, to call their own methods.
     ///
     /// # Safety
-    /// Every segment but the last must stay full, and the last must hold
+    /// Empty segments must trail used segments. Every used segment but
+    /// the last must stay full, and the last must hold
     /// at most [`segment_len`](Self::segment_len) elements.
     pub unsafe fn segments_mut(&mut self) -> &mut Vec<M> {
         &mut self.segments
@@ -129,11 +131,30 @@ impl<M: RawMem, F> Segmented<M, F> {
         &mut self.factory
     }
 
-    /// Number of elements in every segment.
+    fn used_segments(&self) -> usize {
+        if self.segments.last().is_some_and(RawMem::is_empty) {
+            self.segments.partition_point(|segment| !segment.is_empty())
+        } else {
+            self.segments.len()
+        }
+    }
+
+    /// Number of initialized elements across all segments.
     pub fn len(&self) -> usize {
-        self.segments
-            .last()
-            .map_or(0, |last| (self.segments.len() - 1) * self.segment_len + last.len())
+        let used = self.used_segments();
+        if used == 0 { 0 } else { (used - 1) * self.segment_len + self.segments[used - 1].len() }
+    }
+
+    /// Logical slots covered by existing segments. Each backend manages
+    /// its own physical allocation as its elements are initialized.
+    pub fn capacity(&self) -> usize {
+        self.segments.len().saturating_mul(self.segment_len)
+    }
+
+    /// Drops all spare segments without removing elements.
+    pub fn shrink_to_fit(&mut self) {
+        self.reserved = 0;
+        self.segments.truncate(self.used_segments());
     }
 
     /// Whether there are no elements.
@@ -155,12 +176,13 @@ impl<M: RawMem, F> Segmented<M, F> {
 
     /// The elements of each segment, in order.
     pub fn chunks(&self) -> impl DoubleEndedIterator<Item = &[M::Item]> {
-        self.segments.iter().map(RawMem::allocated)
+        self.segments[..self.used_segments()].iter().map(RawMem::allocated)
     }
 
     /// The elements of each segment, in order.
     pub fn chunks_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut [M::Item]> {
-        self.segments.iter_mut().map(RawMem::allocated_mut)
+        let used = self.used_segments();
+        self.segments[..used].iter_mut().map(RawMem::allocated_mut)
     }
 
     /// Every element, in order.
@@ -174,7 +196,7 @@ impl<M: RawMem, F> Segmented<M, F> {
     }
 
     /// Removes the last `count` elements, dropping the segments that become
-    /// empty.
+    /// empty unless explicitly reserved.
     ///
     /// # Panics
     /// Panics if `count` is larger than [`len`](Self::len).
@@ -183,11 +205,12 @@ impl<M: RawMem, F> Segmented<M, F> {
         utils::shrunk_len(self.len(), count);
         let mut count = count;
         while count > 0 {
-            let Some(last) = self.segments.last_mut() else { break };
+            let index = self.used_segments() - 1;
+            let last = &mut self.segments[index];
             let removed = count.min(last.len());
             last.shrink(removed)?;
             count -= removed;
-            if last.is_empty() {
+            if last.is_empty() && self.segments.len() > self.reserved {
                 self.segments.pop();
             }
         }
@@ -200,13 +223,45 @@ impl<M: RawMem, F> Segmented<M, F> {
         if len < current { self.shrink(current - len) } else { Ok(()) }
     }
 
-    /// Removes every element and segment.
+    /// Removes every element, keeping explicit reservations.
     pub fn clear(&mut self) -> Result<()> {
         self.shrink(self.len())
     }
 }
 
 impl<M: RawMem, F: SegmentFactory<M>> Segmented<M, F> {
+    fn create_segment(&mut self) -> Result<()> {
+        let index = self.segments.len();
+        let segment = self.factory.create(index)?;
+        assert!(segment.is_empty(), "the factory must create empty segments");
+        log::trace!("created segment {index} of {} elements", self.segment_len);
+        self.segments.push(segment);
+        Ok(())
+    }
+
+    /// Ensures at least `count` total segments, creating empty ones in order.
+    /// Successfully created segments survive a factory error. Reservations
+    /// survive logical shrink until [shrink_to_fit](Self::shrink_to_fit).
+    pub fn reserve_segments(&mut self, count: usize) -> Result<()> {
+        count.checked_mul(self.segment_len).ok_or(Error::CapacityOverflow)?;
+        self.segments
+            .try_reserve(count.saturating_sub(self.segments.len()))
+            .map_err(|_| Error::CapacityOverflow)?;
+        while self.segments.len() < count {
+            self.create_segment()?;
+            self.reserved = self.segments.len();
+        }
+        self.reserved = self.reserved.max(count);
+        Ok(())
+    }
+
+    /// Creates enough segments for `additional` more elements without
+    /// initializing any elements or changing the logical length.
+    pub fn reserve(&mut self, additional: usize) -> Result<()> {
+        let required = self.len().checked_add(additional).ok_or(Error::CapacityOverflow)?;
+        self.reserve_segments(required.div_ceil(self.segment_len))
+    }
+
     /// Adds `count` elements, the primitive every other growing method is
     /// built on: fills the last segment and creates new ones, calling
     /// `step` with each segment and the range of the new elements (within
@@ -222,29 +277,24 @@ impl<M: RawMem, F: SegmentFactory<M>> Segmented<M, F> {
         count: usize,
         mut step: impl FnMut(&mut M, Range<usize>) -> Result<()>,
     ) -> Result<()> {
-        self.len().checked_add(count).ok_or(Error::CapacityOverflow)?;
+        let start = self.len();
+        start.checked_add(count).ok_or(Error::CapacityOverflow)?;
         let mut done = 0;
         while done < count {
-            if self.segments.last().is_none_or(|last| last.len() == self.segment_len) {
-                let segment = self.factory.create(self.segments.len())?;
-                assert!(segment.is_empty(), "the factory must create empty segments");
-                log::trace!(
-                    "created segment {} of {} elements",
-                    self.segments.len(),
-                    self.segment_len
-                );
-                self.segments.push(segment);
+            let index = (start + done) / self.segment_len;
+            if index == self.segments.len() {
+                self.create_segment()?;
             }
             let segment_len = self.segment_len;
-            let Some(last) = self.segments.last_mut() else { unreachable!() };
+            let last = &mut self.segments[index];
             let before = last.len();
             let taken = (count - done).min(segment_len - before);
             let result = step(last, done..done + taken);
-            if last.is_empty() {
+            if last.is_empty() && index >= self.reserved {
                 self.segments.pop();
             }
             result?;
-            let Some(last) = self.segments.last() else { unreachable!() };
+            let last = &self.segments[index];
             assert_eq!(last.len(), before + taken, "the step must grow the segment by {taken}");
             done += taken;
         }

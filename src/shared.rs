@@ -29,7 +29,7 @@
 //! For async code without blocking, see `AsyncMem` (the `async` feature).
 
 use {
-    crate::{Error, RawMem, Result},
+    crate::{Error, RawMem, Resizable, Result},
     std::{
         fmt,
         sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError, Weak},
@@ -199,6 +199,14 @@ impl<M: RawMem> Shared<M> {
         Ok(mem.len())
     }
 
+    /// Resizes the initialized slice under one write lock.
+    pub fn resize(&self, len: usize, value: M::Item) -> Result<()>
+    where
+        M::Item: Clone,
+    {
+        self.write().resize(len, value).map(drop)
+    }
+
     /// See [`RawMem::shrink`].
     ///
     /// # Errors
@@ -209,6 +217,29 @@ impl<M: RawMem> Shared<M> {
     /// usable.
     pub fn shrink(&self, count: usize) -> Result<()> {
         self.write().shrink(count)
+    }
+}
+
+impl<M: Resizable> Shared<M> {
+    /// Current capacity under the read lock.
+    pub fn capacity(&self) -> usize {
+        self.read().capacity()
+    }
+    /// Reserves space for additional elements without changing length.
+    pub fn reserve(&self, additional: usize) -> Result<()> {
+        self.write().reserve(additional)
+    }
+    /// Reserves without the backend's ordinary growth factor.
+    pub fn reserve_exact(&self, additional: usize) -> Result<()> {
+        self.write().reserve_exact(additional)
+    }
+    /// Requests a specific capacity under the write lock.
+    pub fn set_capacity(&self, capacity: usize) -> Result<()> {
+        self.write().set_capacity(capacity)
+    }
+    /// Releases spare capacity under the write lock.
+    pub fn shrink_to_fit(&self) -> Result<()> {
+        self.write().shrink_to_fit()
     }
 }
 

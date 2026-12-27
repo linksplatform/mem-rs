@@ -6,7 +6,6 @@ rust-version = "1.85"
 authors = ["uselesssgoddess", "Linksplatform Team <linksplatformtechnologies@gmail.com>"]
 license = "Unlicense"
 repository = "https://github.com/linksplatform/mem-rs"
-homepage = "https://github.com/linksplatform/mem-rs"
 description = """
 Memory for linksplatform
 """
@@ -42,7 +41,7 @@ tokio = { version = "1", features = ["sync"], optional = true }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_IO",
@@ -52,7 +51,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
 
 [dev-dependencies]
 quickcheck = "1"
@@ -92,12 +91,6 @@ unreadable_literal = "allow"
 wildcard_imports = "allow"
 use_debug = "allow"
 io_other_error = "allow"
-
-
-[profile.release]
-lto = true
-codegen-units = 1
-strip = true
 
 [[example]]
 name = "readme_example1"

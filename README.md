@@ -43,10 +43,17 @@ The crate works on stable Rust (edition 2024, Rust 1.85 or newer).
 | `TempFile<T>` | Memory-mapped temporary file | `TemporaryFileMappedResizableDirectMemory` |
 | `VirtualMem<T>` | Anonymous virtual memory pages | `VirtualResizableDirectMemory` ([Memory#11]) |
 | `ArrayMem<T, S>`: `InlineMem<T, N>`, `SliceMem<T>`, `VirtualArray<T>`, boxed | Fixed-capacity slots | `ArrayMemory`, non-resizable memory ([Memory#48]) |
+| `ReadOnlyFile<T>` | Exact immutable native mapping | `FileMappedResizableDirectMemory (read-only)` |
+| `FixedFile<T>` | Exact writable mapping | `FileMappedFixedDirectMemory` |
+| `StableVirtualMem<T>` | Bounded in-place growth | `VirtualResizableDirectMemory` |
+| `DemandPagedMemory` | Scoped byte access | `DemandPagedMemory` |
+| `DynamicMemory` | Zero-page reclamation and optional raw storage | `DynamicMemory` |
+| `FunctionArray` | Computed indexed values | `FunctionArrayMemory` |
+| `Snapshot` | Owned contiguous copy | `ArrayMemoryAsDirectMemoryAdapterGeneral` |
 | `FileArray<T>` | File read and written with positional I/O | `FileArrayMemory` |
 | `Segmented<M, F>` | One array over many memories, e.g. files on several drives | `DistributedDirectMemory` ([Memory#21]) |
-| `Shared<M>`, `WeakShared<M>` | Shared access behind a reader-writer lock and weak handles to it | — |
-| `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread (`async` feature) | — |
+| `Shared<M>`, `WeakShared<M>` | Shared access behind a reader-writer lock and weak handles to it | `SharedMemory` |
+| `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread (`async` feature) | `AsyncMemory` |
 
 | C# interface | Rust for contiguous memory |
 |--------------|------|
@@ -59,7 +66,7 @@ The crate works on stable Rust (edition 2024, Rust 1.85 or newer).
 
 ## Usage
 
-`Alloc`, `Global`, `System`, `FileMapped`, `TempFile`, `VirtualMem` and
+`Alloc`, `Global`, `System`, `FileMapped`, `TempFile`, `VirtualMem`, `StableVirtualMem`, `FixedFile`, `Growth` and
 `ArrayMem` (including its aliases) implement `RawMem` and dereference to
 slices. Mutable borrows of `RawMem` and boxed or mutably borrowed
 `dyn ErasedMem` also implement `RawMem`. Generic code can use
@@ -110,6 +117,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(numbers(FileMapped::new(tempfile::tempfile()?)?)?, 5050);
     Ok(())
 }
+```
+
+### Exact file lengths and periodic sync
+
+Use `ReadOnlyFile<T>` to open an existing file with read permission alone.
+It exposes every byte via `bytes()` and only complete `AnyBitPattern` elements
+through the slice. `FixedFile<T>` requires `Pod` for writable elements and
+rejects changes to the initialized length. Both handle empty files, leave
+partial elements intact and keep the file size on drop. The constructors
+are unsafe because another file handle could invalidate a live mapping.
+
+`Flusher::periodic_sync` works with fixed, resizable and temporary mappings.
+Keep the handle alive. Call `stop()` to interrupt the wait, join any in-flight
+sync and receive worker errors. Release view locks first. Call `sync()`
+separately for a final durability barrier.
+
+```rust
+use platform_mem::{FixedFile, ReadOnlyFile};
+use std::time::Duration;
+
+let dir = tempfile::tempdir()?;
+let path = dir.path().join("records");
+std::fs::write(&path, [0, 0, 99])?;
+// SAFETY: only this scope accesses the private file, with one mapping at a time.
+{
+    let mut data = unsafe { FixedFile::<u16>::open(&path)? };
+    let worker = data.flusher().periodic_sync(Duration::from_secs(1))?;
+    data[0] = 42;
+    worker.stop()?;
+    data.sync()?;
+}
+let data = unsafe { ReadOnlyFile::<u16>::open(&path)? };
+assert_eq!(&data[..], &[42]);
+assert_eq!(data.bytes()[2], 99);
+# Ok::<_, platform_mem::Error>(())
 ```
 
 ### Files
@@ -330,6 +372,84 @@ fn main() -> platform_mem::Result<()> {
     assert_eq!(mem.capacity(), 10);
     Ok(())
 }
+```
+
+### Growth and notifications
+
+Wrap a `Resizable` backend in `Growth` to receive changes after reservation,
+including moves during failed recovery. A pointer event precedes a capacity
+event when both change. Addresses are for comparison only. Reacquire the
+slice after a resize attempt. An increment is relative to the current
+capacity and counts elements. `set_capacity` and `reserve_exact` bypass it.
+
+```rust
+use platform_mem::{Global, Growth, GrowthPolicy, RawMem, Resizable};
+use std::num::NonZeroUsize;
+
+let policy = GrowthPolicy::Increment(NonZeroUsize::new(8).unwrap());
+let mut memory = Growth::new(Global::<u64>::new(), policy, |event| println!("{event:?}"));
+memory.resize(3, 7)?;
+assert_eq!((memory.len(), memory.capacity()), (3, 8));
+# Ok::<_, platform_mem::Error>(())
+```
+
+`Shared` and `AsyncMem` expose `capacity`, `reserve`, `reserve_exact`,
+`set_capacity`, `resize` and `shrink_to_fit` under one lock or as one
+queued operation. `Segmented::reserve` creates enough empty segments for
+additional elements. `reserve_segments` takes a total segment count.
+Explicitly reserved segments survive logical shrink. `shrink_to_fit`
+drops unused segments. Individual backends still manage their own storage.
+
+### Stable addresses and scoped pages
+
+On Unix and Windows, `StableVirtualMem::<T>::new(maximum)` reserves addresses
+up front and commits pages as element capacity increases. The base address
+stays fixed. `DemandPagedMemory` takes a byte limit and lends a checked range
+to a callback. `DynamicMemory` also checks whole affected pages after access
+and releases all-zero pages, including on callback errors. Volatile changes
+survive errors. With `DynamicMemory::from_path(path, limit)`, only successful
+callbacks write back. File windows are then released. Bytes beyond EOF read
+as zero. Clearing the last nonzero byte can scan backwards through the file
+to trim it. Keep the file exclusive and call `sync()` for durability.
+
+```rust
+use platform_mem::{DynamicMemory, capacity::page_size};
+
+let page = page_size();
+let mut memory = DynamicMemory::new(page + 1)?;
+memory.access(page - 1, 2, |bytes| {
+    bytes[1] = 7;
+    Ok(())
+})?;
+assert_eq!(memory.reclaimed_pages(), 1);
+assert_eq!(memory.access(page, 1, |bytes| Ok(bytes[0]))?, 7);
+# Ok::<_, platform_mem::Error>(())
+```
+
+### Computed values and snapshots
+
+`FunctionArray` checks each index before invoking a fallible callback.
+Use `FunctionArray::read_only` for a reader alone. `IndexedMemory` also
+supports `FileArray`, `Segmented` and custom storage. A snapshot owns its
+elements and writes only on explicit request. The target must have the
+same length. A failed write can leave a prefix updated. Read-only snapshots
+reject edits and write-back.
+
+```rust
+use platform_mem::{FunctionArray, IndexedMemory};
+use std::{cell::RefCell, collections::HashMap};
+
+let edits = RefCell::new(HashMap::new());
+let mut squares = FunctionArray::new(4,
+    |i| Ok(edits.borrow().get(&i).copied().unwrap_or(i * i)),
+    |i, value| { edits.borrow_mut().insert(i, value); Ok(()) },
+)?;
+let mut snapshot = squares.snapshot()?;
+snapshot.as_mut_slice()?[2] = 17;
+assert_eq!(squares.get(2)?, 4);
+snapshot.write_back(&mut squares)?;
+assert_eq!(squares.get(2)?, 17);
+# Ok::<_, platform_mem::Error>(())
 ```
 
 ### Fixed and preallocated memory

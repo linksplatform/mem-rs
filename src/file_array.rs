@@ -214,8 +214,8 @@ impl<T: Pod> FileArray<T> {
         Ok(self.len()? == 0)
     }
 
-    /// The element at `index`, or `None` if it is past the end (C# returns
-    /// a default value instead).
+    /// The element at `index`, or `None` if it is past the end. C#
+    /// `FileArrayMemory` throws on an out-of-range read.
     pub fn get(&self, index: usize) -> Result<Option<T>> {
         let _guard = self.resize.read().unwrap_or_else(PoisonError::into_inner);
         if index >= self.file_len()? {

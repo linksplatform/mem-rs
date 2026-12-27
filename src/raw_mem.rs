@@ -63,6 +63,10 @@ pub enum Error {
         non_exhaustive: (),
     },
 
+    /// An indexed view or snapshot forbids writes.
+    #[error("read-only memory")]
+    ReadOnly,
+
     /// An I/O or system-level error.
     #[error(transparent)]
     System(#[from] std::io::Error),
