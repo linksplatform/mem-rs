@@ -16,7 +16,6 @@
 
 use std::env;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, exit};
 use regex::Regex;
@@ -83,14 +82,9 @@ fn get_changelog_path(rust_root: &str) -> String {
     }
 }
 
-fn set_output(key: &str, value: &str) {
-    if let Ok(output_file) = env::var("GITHUB_OUTPUT") {
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&output_file) {
-            let _ = writeln!(file, "{}={}", key, value);
-        }
-    }
-    println!("Output: {}={}", key, value);
-}
+#[path = "github-output.rs"]
+mod github_output;
+use github_output::set_output;
 
 fn exec(command: &str, args: &[&str]) -> Result<String, String> {
     match Command::new(command).args(args).output() {

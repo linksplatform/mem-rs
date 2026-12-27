@@ -25,7 +25,6 @@
 
 use std::env;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::process::exit;
 use regex::Regex;
@@ -70,14 +69,9 @@ fn get_changelog_dir(rust_root: &str) -> String {
     }
 }
 
-fn set_output(key: &str, value: &str) {
-    if let Ok(output_file) = env::var("GITHUB_OUTPUT") {
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&output_file) {
-            let _ = writeln!(file, "{}={}", key, value);
-        }
-    }
-    println!("Output: {}={}", key, value);
-}
+#[path = "github-output.rs"]
+mod github_output;
+use github_output::set_output;
 
 fn bump_priority(bump_type: &str) -> u8 {
     match bump_type {
