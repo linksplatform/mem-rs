@@ -38,6 +38,18 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             recovery.inspect_run("repo", 1, 1)
 
+    def test_required_jobs(self):
+        jobs = recovery.required_jobs
+        self.assertNotIn("build", jobs("pull_request", "", False))
+        self.assertIn("build", jobs("pull_request", "", True))
+        self.assertIn("auto-release", jobs("push", "", False))
+        self.assertIn("manual-release", jobs("workflow_dispatch", "instant", True))
+        self.assertNotIn("preflight", jobs("workflow_dispatch", "checks", True))
+        self.assertEqual(
+            jobs("schedule", "", True),
+            {"detect-changes", "workflow-lint", "audit", "fixtures"},
+        )
+
     @patch.object(recovery, "inspect_run", return_value=["macOS"])
     @patch.object(recovery, "read")
     @patch.object(recovery.subprocess, "run")
@@ -46,6 +58,7 @@ class Recovery(unittest.TestCase):
             run = dict(
                 conclusion="failure",
                 run_attempt=current,
+                status="completed",
                 workflow_id=42,
                 head_branch="main",
                 event="push",

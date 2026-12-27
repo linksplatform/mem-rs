@@ -81,7 +81,11 @@ def inspect_run(repo, run_id, attempt):
         f"{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", True
     )
     jobs = [job for page in pages for job in page["jobs"]]
-    if not jobs or any(page["total_count"] != len(jobs) for page in pages):
+    if (
+        not jobs
+        or any(page["total_count"] != len(jobs) for page in pages)
+        or len({job["id"] for job in jobs}) != len(jobs)
+    ):
         raise ValueError("Incomplete job list")
 
     def annotations(job):
@@ -100,7 +104,11 @@ def recover(repo, run_id, attempt, *, apply=False):
         print("No isolated runner acquisition failure.")
         return
     run = read(endpoint)
-    if run["conclusion"] != "failure" or run["run_attempt"] != attempt:
+    if (
+        run["status"] != "completed"
+        or run["conclusion"] != "failure"
+        or run["run_attempt"] != attempt
+    ):
         print("Attempt already restarted or no longer failed.")
         return
     query = urlencode(dict(branch=run["head_branch"], event=run["event"], per_page=1))
@@ -120,6 +128,26 @@ def recover(repo, run_id, attempt, *, apply=False):
         )
 
 
+def required_jobs(event, mode, checks):
+    required = {"detect-changes", "workflow-lint"}
+    if event != "schedule":
+        required.add("lint")
+    if checks or event != "pull_request":
+        required.update(["audit", "fixtures"])
+        if event != "schedule":
+            required.update(["test", "msrv", "build"])
+    if event == "push":
+        required.update(["preflight", "auto-release", "deploy-docs"])
+    elif event == "workflow_dispatch":
+        if mode == "instant":
+            required.update(["preflight", "manual-release", "deploy-docs"])
+        elif mode == "changelog-pr":
+            required.add("changelog-pr")
+        elif mode != "checks":
+            raise ValueError("Unknown dispatch mode")
+    return required
+
+
 def status(needs, repo, run_id, attempt):
     if not needs:
         raise ValueError("Missing job results")
@@ -133,6 +161,18 @@ def status(needs, repo, run_id, attempt):
             print(f"::error title={DIAGNOSTIC}::{', '.join(names)}")
         return 1
     skipped = [k for k, v in needs.items() if v["result"] == "skipped"]
+    checks = needs["detect-changes"]["outputs"]["checks"]
+    if checks not in ("true", "false"):
+        raise ValueError("Invalid change detection result")
+    required = required_jobs(
+        os.environ["GITHUB_EVENT_NAME"], os.getenv("RELEASE_MODE"), checks == "true"
+    )
+    missing = required - {
+        job for job, result in needs.items() if result["result"] == "success"
+    }
+    if missing:
+        print(f"::error::Missing required checks {sorted(missing)}")
+        return 1
     print(f"All selected checks passed. Skipped jobs {skipped}")
     return 0
 

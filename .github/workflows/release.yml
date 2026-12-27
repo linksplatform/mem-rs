@@ -112,6 +112,9 @@ jobs:
 
   workflow-lint:
     name: Workflow and script checks
+    permissions:
+      contents: read
+      pull-requests: read
     needs: detect-changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -131,6 +134,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+      - name: Check for stalled Dependabot updates
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" |
+            python3 scripts/check_dependabot.py
       - name: Exercise CI guards and lint Python
         run: |
           python3 -m pip install ruff==0.17.8
@@ -302,10 +312,10 @@ jobs:
           package-manager-cache: false
 
       - name: Check version parsing and audit npm lockfile
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] -- bootstrap npm at the exact packageManager version
           manager=$(node -p "require('./package.json').packageManager")
           [[ "$manager" =~ ^npm@[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          npm install --global "$manager" # zizmor: ignore[adhoc-packages] -- exact bootstrap version checked above
+          npm install --global "$manager"
           test "npm@$(npm --version)" = "$manager"
           npm ci
           npm run lint
@@ -458,8 +468,9 @@ jobs:
       - name: Check package
         run: |
           cargo package --locked --no-verify
-          archive=$(find target/package -maxdepth 1 -name '*.crate' -print -quit)
-          test -n "$archive"
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="platform-mem").version')
+          archive="target/package/platform-mem-$version.crate"
+          test -s "$archive"
           test "$(stat -c %s "$archive")" -lt 10485760
           tar -tzf "$archive"
 
@@ -471,6 +482,8 @@ jobs:
       group: publish-${{ github.repository }}
       cancel-in-progress: false
     name: Auto Release
+    outputs:
+      revision: ${{ steps.revision.outputs.sha }}
     needs: [preflight, build]
     if: |
       !cancelled() &&
@@ -495,6 +508,13 @@ jobs:
         uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: rust-script@0.36.0
+
+      - name: Require the validated main revision
+        run: |
+          if [[ $(git rev-parse HEAD) != "$(git ls-remote origin refs/heads/main | cut -f1)" ]]; then
+            echo "::error::main advanced. Release from the validated workflow for the new head."
+            exit 1
+          fi
 
       - name: Configure git
         run: rust-script scripts/git-config.rs
@@ -544,6 +564,10 @@ jobs:
         if: steps.check.outputs.should_release == 'true'
         run: rust-script scripts/check-release-needed.rs --verify
 
+      - name: Record verified documentation source
+        id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   # === MANUAL INSTANT RELEASE ===
   manual-release:
     timeout-minutes: 30
@@ -551,6 +575,8 @@ jobs:
       group: publish-${{ github.repository }}
       cancel-in-progress: false
     name: Instant Release
+    outputs:
+      revision: ${{ steps.revision.outputs.sha }}
     needs: [preflight, build]
     if: |
       !cancelled() &&
@@ -575,6 +601,13 @@ jobs:
         uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: rust-script@0.36.0
+
+      - name: Require the validated main revision
+        run: |
+          if [[ $(git rev-parse HEAD) != "$(git ls-remote origin refs/heads/main | cut -f1)" ]]; then
+            echo "::error::main advanced. Release from the validated workflow for the new head."
+            exit 1
+          fi
 
       - name: Configure git
         run: rust-script scripts/git-config.rs
@@ -607,6 +640,10 @@ jobs:
       - name: Verify public crate and release
         run: rust-script scripts/check-release-needed.rs --verify
 
+      - name: Record verified documentation source
+        id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   # === DEPLOY DOCUMENTATION ===
   deploy-docs:
     timeout-minutes: 30
@@ -627,7 +664,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: main
+          ref: ${{ needs.auto-release.outputs.revision || needs.manual-release.outputs.revision }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -653,7 +690,7 @@ jobs:
       cancel-in-progress: false
     name: Create Changelog PR
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_mode == 'changelog-pr'
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.release_mode == 'changelog-pr' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -722,6 +759,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
           ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           CI_VERBOSE: ${{ vars.CI_VERBOSE }}
         run: python3 scripts/runner_recovery.py status

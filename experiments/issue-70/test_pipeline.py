@@ -4,11 +4,41 @@ from pathlib import Path
 import re
 import tomllib
 import unittest
+import datetime as dt
+import sys
+
+sys.path.insert(0, str(Path("scripts").resolve()))
+from check_dependabot import stuck
 
 WORKFLOW = Path(".github/workflows/release.yml").read_text()
 
 
 class Configuration(unittest.TestCase):
+    def test_stuck_updates(self):
+        now = dt.datetime.now(dt.UTC)
+        pull = dict(
+            user=dict(login="dependabot[bot]"), created_at=now.isoformat(), body=""
+        )
+        self.assertFalse(stuck(pull, now))
+        self.assertTrue(stuck(pull, now + dt.timedelta(days=15)))
+        self.assertTrue(
+            stuck(pull | dict(body="Dependabot is rebasing this PR" * 3), now)
+        )
+
+    def test_every_job_has_a_bound_and_a_gate(self):
+        for workflow in Path(".github/workflows").glob("*.yml"):
+            jobs = re.split(
+                r"^  ([\w-]+):$", workflow.read_text().split("\njobs:\n")[1], flags=re.M
+            )
+            for name, body in zip(jobs[1::2], jobs[2::2], strict=True):
+                bound = re.search(r"^    timeout-minutes: (\d+)$", body, re.M)
+                self.assertIsNotNone(bound, name)
+                self.assertTrue(0 < int(bound[1]) <= 30, name)
+            if "pipeline-status" in jobs:
+                gate = jobs[jobs.index("pipeline-status") + 1]
+                covered = re.search(r"needs: \[(.*)\]", gate)[1].split(", ")
+                self.assertEqual(set(covered), set(jobs[1::2]) - {"pipeline-status"})
+
     def test_python_supports_dependabot_image(self):
         project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
         # The graph updater checks a concrete patch, despite reporting 3.15.*.
