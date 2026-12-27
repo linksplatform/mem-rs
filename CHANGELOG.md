@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 <!-- changelog-insert-here -->
+## [0.10.0] - 2026-12-27
+
+### Added
+- Map exact read-only and fixed writable files and schedule cancellable periodic syncs.
+- Reserve stable virtual addresses, commit pages on access and reclaim zero pages with optional raw-file persistence.
+- Compute indexed values on demand and explicitly write contiguous snapshots back to indexed storage.
+- Configure growth steps, observe pointer and capacity changes, and manage reservations through shared, segmented and async memory.
+
+### Changed
+- Use windows-sys 0.101 for Windows builds and tests and refresh audited Serde dependencies.
+- Keep standalone release optimization settings in repository-local Cargo configuration and omit redundant homepage metadata for workspace consumers.
+
 ## [0.9.0] - 2026-12-04
 
 ### Security
