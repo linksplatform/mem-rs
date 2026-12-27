@@ -20,8 +20,8 @@
 //! | [`ArrayMem<T, S>`] | Fixed slots: [`InlineMem`], [`SliceMem`], [`VirtualArray`], boxed | `ArrayMemory`, non-resizable memory (Memory#48) |
 //! | [`FileArray<T>`] | File accessed with positional reads and writes | `FileArrayMemory` |
 //! | [`Segmented<M, F>`] | Many memories, e.g. files on several drives | `DistributedDirectMemory` (Memory#21) |
-//! | [`Shared<M>`], [`WeakShared<M>`] | Shared access behind a reader-writer lock and weak handles to it | — |
-//! | `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread | — (requires the `async` feature) |
+//! | [`Shared<M>`], [`WeakShared<M>`] | Shared access behind a reader-writer lock and weak handles to it | `SharedMemory` |
+//! | `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread | `AsyncMemory` (requires the `async` feature) |
 //!
 //! The memory-mapped backends take a [`Mapper`] `M` that chooses the mmap
 //! library: `map::Memmap2` (the default), `map::MmapRs` or the
@@ -125,6 +125,7 @@ pub mod array_mem;
 pub mod capacity;
 pub mod file_array;
 pub mod file_mapped;
+pub mod growth;
 pub mod indexed;
 pub mod map;
 pub mod paged;
@@ -152,6 +153,7 @@ pub use {
     file_mapped::{
         FileMapped, FixedFile, Flusher, MappedFile, PeriodicSync, ReadOnlyFile, ViewGuard,
     },
+    growth::{Growth, GrowthPolicy, ReservationEvent},
     indexed::{FunctionArray, IndexedMemory, Snapshot},
     map::{DefaultMapper, Mapper, View},
     paged::{DemandPagedMemory, DynamicMemory, StableVirtualMem},

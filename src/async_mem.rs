@@ -47,7 +47,7 @@
 
 use {
     crate::{
-        Error, RawMem,
+        Error, RawMem, Resizable,
         file_mapped::{FileMapped, Flusher},
         map::{DefaultMapper, Mapper},
     },
@@ -205,6 +205,39 @@ impl<T: Send + 'static, M: Mapper> AsyncFileMem<T, M> {
     /// for the I/O thread's queue.
     pub async fn flusher(&self) -> Result<Flusher<M::View>, Error> {
         self.with(|mem| mem.flusher()).await
+    }
+}
+
+impl<M: Resizable + Send + 'static> AsyncMem<M> {
+    /// Reads capacity in worker queue order.
+    pub async fn capacity(&self) -> Result<usize, Error> {
+        self.with(|mem| mem.capacity()).await
+    }
+    /// Reserves additional capacity on the worker without changing length.
+    pub async fn reserve(&self, additional: usize) -> Result<(), Error> {
+        self.with(move |mem| mem.reserve(additional)).await?
+    }
+    /// Requests an exact reservation on the worker.
+    pub async fn reserve_exact(&self, additional: usize) -> Result<(), Error> {
+        self.with(move |mem| mem.reserve_exact(additional)).await?
+    }
+    /// Requests a specific capacity on the worker.
+    pub async fn set_capacity(&self, capacity: usize) -> Result<(), Error> {
+        self.with(move |mem| mem.set_capacity(capacity)).await?
+    }
+    /// Releases spare capacity on the worker.
+    pub async fn shrink_to_fit(&self) -> Result<(), Error> {
+        self.with(Resizable::shrink_to_fit).await?
+    }
+}
+
+impl<M: RawMem + Send + 'static> AsyncMem<M> {
+    /// Resizes the initialized elements in one worker operation.
+    pub async fn resize(&self, len: usize, value: M::Item) -> Result<(), Error>
+    where
+        M::Item: Clone + Send + 'static,
+    {
+        self.with(move |mem| mem.resize(len, value).map(drop)).await?
     }
 }
 

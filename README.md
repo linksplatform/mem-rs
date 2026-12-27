@@ -45,8 +45,8 @@ The crate works on stable Rust (edition 2024, Rust 1.85 or newer).
 | `ArrayMem<T, S>`: `InlineMem<T, N>`, `SliceMem<T>`, `VirtualArray<T>`, boxed | Fixed-capacity slots | `ArrayMemory`, non-resizable memory ([Memory#48]) |
 | `FileArray<T>` | File read and written with positional I/O | `FileArrayMemory` |
 | `Segmented<M, F>` | One array over many memories, e.g. files on several drives | `DistributedDirectMemory` ([Memory#21]) |
-| `Shared<M>`, `WeakShared<M>` | Shared access behind a reader-writer lock and weak handles to it | — |
-| `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread (`async` feature) | — |
+| `Shared<M>`, `WeakShared<M>` | Shared access behind a reader-writer lock and weak handles to it | `SharedMemory` |
+| `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread (`async` feature) | `AsyncMemory` |
 
 | C# interface | Rust for contiguous memory |
 |--------------|------|
