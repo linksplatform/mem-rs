@@ -1,0 +1,37 @@
+✔ SARIF gate rejects missing/invalid reports and checks every file/run/severity (474.284167ms)
+✖ SARIF invocation diagnostics gate extraction even with no findings (18.12525ms)
+✔ SARIF collects malformed items, diagnostics and findings across files without workflow commands (19.336125ms)
+✔ clean successful SARIF still requires interpreter evidence without errors (86.352708ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 3
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 628.362042
+
+✖ failing tests:
+
+test at experiments/issue-70/check-codeql-results.test.mjs:53:1
+✖ SARIF invocation diagnostics gate extraction even with no findings (18.12525ms)
+  AssertionError [ERR_ASSERTION]: 1 CodeQL gate problem(s):
+  Incomplete CodeQL analysis diagnostic: "/tmp/codeql-notifications-BO3sp3/analysis.sarif", run 1, invocation 1, toolExecutionNotifications: "rust/diagnostics/type-inference-consistency-counts" ("warning") "?":"?": "Non-unique certain type information"
+
+
+  1 !== 0
+
+      at TestContext.<anonymous> (file:///tmp/gh-issue-solver-1798373032764/experiments/issue-70/check-codeql-results.test.mjs:65:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1018:18)
+      at Test.postRun (node:internal/test_runner/test:1588:19)
+      at Test.run (node:internal/test_runner/test:1511:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:363:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

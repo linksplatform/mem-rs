@@ -1,0 +1,75 @@
+test_every_job_has_a_bound_and_a_gate (test_pipeline.Configuration.test_every_job_has_a_bound_and_a_gate) ... ok
+test_explicit_rust_toolchain_and_distinct_caches (test_pipeline.Configuration.test_explicit_rust_toolchain_and_distinct_caches) ... ok
+test_lockfile_inventory (test_pipeline.Configuration.test_lockfile_inventory) ... ok
+test_python_supports_dependabot_image (test_pipeline.Configuration.test_python_supports_dependabot_image) ... ok
+test_stuck_updates (test_pipeline.Configuration.test_stuck_updates) ... ok
+test_incident_annotations (test_recovery.Recovery.test_incident_annotations) ... ok
+test_missing_pages_abort (test_recovery.Recovery.test_missing_pages_abort) ... ok
+test_only_confirmed_acquisition_failure (test_recovery.Recovery.test_only_confirmed_acquisition_failure) ... ok
+test_only_current_attempt_can_retry (test_recovery.Recovery.test_only_current_attempt_can_retry) ... ok
+test_required_job_skip_fails_the_gate (test_recovery.Recovery.test_required_job_skip_fails_the_gate) ... ok
+test_required_jobs (test_recovery.Recovery.test_required_jobs) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.004s
+
+OK
+A newer run supersedes this one.
+Attempt already restarted or no longer failed.
+Retry eligible for run 100, attempt 1, jobs ['macOS']
+✔ SARIF gate rejects missing/invalid reports and checks every file/run/severity (443.315417ms)
+✔ SARIF invocation diagnostics gate extraction even with no findings (648.605625ms)
+✔ SARIF collects malformed items, diagnostics and findings across files without workflow commands (25.636375ms)
+✔ clean successful SARIF still requires interpreter evidence without errors (90.445166ms)
+✔ publish body has valid metadata and no archive length or archive bytes (0.793416ms)
+✔ only the exact missing tarball response proves scoped API credentials (0.238792ms)
+✔ HTTP 200 cannot pass credential preflight (0.122334ms)
+✔ HTTP 401 cannot pass credential preflight (0.048667ms)
+✔ HTTP 403 cannot pass credential preflight (0.072958ms)
+✔ HTTP 404 cannot pass credential preflight (0.039583ms)
+✔ HTTP 429 cannot pass credential preflight (2008.696292ms)
+✔ HTTP 500 cannot pass credential preflight (0.900625ms)
+✔ HTTP 503 cannot pass credential preflight (0.401916ms)
+✔ an unrelated HTTP 400 is unverified: [{"detail":"invalid metadata length"}] (0.821583ms)
+✔ an unrelated HTTP 400 is unverified: [{"detail":"invalid tarball length for remaining payload"}] (0.315916ms)
+✔ an unrelated HTTP 400 is unverified: [] (0.124375ms)
+✔ an unrelated HTTP 400 is unverified: [{"detail":"invalid tarball length"},{"detail":"denied"}] (0.086542ms)
+✔ network and malformed JSON errors stay unknown without leaking secrets (0.67475ms)
+✔ a transient rate limit requires fresh confirmation and retries only once (36.451875ms)
+✔ a retry outside the preflight budget stays unverified (0.174625ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2082.561584
+
+running 8 tests
+test changes::fragment_scope ... ok
+test github_output::tests::absent_output_path_is_supported ... ok
+test github_output::tests::configured_directory_reports_path_and_key ... ok
+test github_output::tests::empty_configured_path_is_an_error ... ok
+test github_output::tests::write_failure_is_returned_after_open ... ok
+test only_known_documentation_and_evidence_can_skip_builds ... ok
+test github_output::tests::appends_without_overwriting_existing_outputs ... ok
+test github_output::tests::creates_a_missing_output_file ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test changes::fragment_scope ... ok
+test fragment_matches_release_layout ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+ INFO zizmor: 🌈 zizmor v1.33.1
+ INFO audit: zizmor: 🌈 completed ./.github/dependabot.yml
+ INFO audit: zizmor: 🌈 completed ./.github/workflows/release.yml
+ INFO audit: zizmor: 🌈 completed ./.github/workflows/rerun-unacquired.yml
+ INFO audit: zizmor: 🌈 completed ./.pre-commit-config.yaml
+No findings to report. Good job! (2 ignored, 28 suppressed)
+All checks passed!
+6 files already formatted

@@ -1,0 +1,300 @@
+template	file	base comparison	PR same path	lines	jobs or functions
+rust	.github/actions/download-artifact/action.yml	template-only	absent	66	-
+rust	.github/actions/setup-buildx-resilient/action.yml	template-only	absent	51	-
+rust	.github/actions/setup-python/action.yml	template-only	absent	8	-
+rust	.github/codeql/codeql-config.yml	template-only	absent	3	-
+rust	.github/dependabot.yml	modified	adapted path	59	-
+rust	.github/dependency-policy/check.mjs	template-only	absent	162	parseYaml, registryImages, cargoDependencies, dependencySurfaces, coverageErrors, checkRepository
+rust	.github/dependency-policy/check.test.mjs	template-only	absent	163	-
+rust	.github/dependency-policy/package-lock.json	template-only	absent	47	-
+rust	.github/dependency-policy/package.json	template-only	absent	15	-
+rust	.github/scripts/check-secrets.mjs	template-only	absent	73	checkSecrets
+rust	.github/scripts/check-secrets.test.mjs	template-only	absent	80	fixture
+rust	.github/secretlint/debug-adapter/index.mjs	template-only	absent	3	-
+rust	.github/secretlint/debug-adapter/package.json	template-only	absent	6	-
+rust	.github/secretlint/engine.mjs	template-only	absent	3	-
+rust	.github/secretlint/package-lock.json	template-only	absent	149	-
+rust	.github/secretlint/package.json	template-only	absent	20	-
+rust	.github/workflows/dependency-audit.yml	template-only	absent	180	cargo-audit, npm-audit, pip-audit, audit-status
+rust	.github/workflows/desktop-release.yml	template-only	absent	309	resolve, javascript-first, dependency-audit, build, finalize, pipeline-status
+rust	.github/workflows/javascript-first-example.yml	template-only	absent	103	javascript-first, rust, container, pipeline-status
+rust	.github/workflows/javascript-first-gate.yml	template-only	absent	98	javascript-first
+rust	.github/workflows/links.yml	template-only	absent	205	link-checker, pipeline-status
+rust	.github/workflows/release.yml	modified	adapted path	1686	javascript-first, dependency-audit, pre-commit, detect-changes, validate-docs, release-preflight, changelog, version-check, secrets-scan, fresh-merge, docker-build, cargo-lock, lint, test, script-tests, coverage, build, auto-release, manual-release, release-javascript-first, docker-publish, docker-merge-manifest, changelog-pr, pages-artifact, deploy-docs, pipeline-status
+rust	.github/workflows/rerun-infrastructure-failures.yml	template-only	absent	97	rerun, pipeline-status
+rust	.github/workflows/security.yml	template-only	absent	272	detect-changes, javascript-first, dependency-audit, codeql, dependency-graph, dependency-review, pipeline-status
+rust	.github/workflows/workflows.yml	template-only	absent	264	javascript-first, artifact-roundtrip, actionlint, zizmor, shellcheck, workflow-tools, pipeline-status
+rust	.github/zizmor.yml	template-only	absent	18	-
+rust	.pre-commit-config.yaml	template-only	adapted path	49	-
+rust	.python-version	template-only	identical	1	-
+rust	Cargo.toml	modified	adapted path	73	-
+rust	docs/case-studies/issue-21/browser-commander-rust.yml	template-only	absent	416	-
+rust	docs/case-studies/issue-38/template-data/js-template-links.yml	template-only	absent	81	-
+rust	docs/case-studies/issue-38/template-data/js-template-release.yml	template-only	absent	537	-
+rust	docs/case-studies/issue-38/template-data/rust-template-release-after.yml	template-only	absent	500	-
+rust	docs/case-studies/issue-38/template-data/rust-template-release-before.yml	template-only	absent	488	-
+rust	experiments/issue-139-multi-language-detect-code-changes.sh	template-only	absent	35	-
+rust	experiments/test-detect-code-changes.sh	template-only	absent	111	-
+rust	experiments/test-issue141-manifest-printf-quoting.sh	template-only	absent	60	-
+rust	experiments/test-issue69-buildx-mirror-fallback.sh	template-only	absent	5	-
+rust	experiments/test-version-check-dependencies.sh	template-only	absent	22	-
+rust	experiments/test-version-check.sh	template-only	absent	37	-
+rust	rust-toolchain.toml	modified	adapted path	4	-
+rust	scripts/audit-script-dependencies.py	template-only	absent	38	audit
+rust	scripts/bump-version.rs	modified	adapted path	165	get_arg, has_flag, get_current_version, update_cargo_toml, main
+rust	scripts/changelog-files.rs	template-only	identical	72	main, list_fragments, path_error, read_file
+rust	scripts/check-cargo-lock.rs	template-only	absent	412	check_cargo_lock_requirement, package_has_installable_binary, target_is_binary, manifest_paths_match, cargo_metadata, format_git_object_path, git_repository_root, is_committed_to_head, main
+rust	scripts/check-cargo-warnings.sh	template-only	absent	11	-
+rust	scripts/check-changelog-fragment.rs	modified	adapted path	266	exec, fetch_base, get_rust_root, get_changed_files, is_source_file, is_changelog_fragment, is_exempt_author, main
+rust	scripts/check-codeql-results.mjs	template-only	adapted path	138	filesIn, describe, hasMessage, invocationDiagnostics, interpreterDiagnostics, checkCodeqlResults
+rust	scripts/check-codeql-results.test.mjs	template-only	absent	146	logFixture
+rust	scripts/check-crate-size.rs	template-only	absent	493	format_mib, run_cargo_package_with_retries, set_output, cargo_target_directory, find_crate_archive, package_diagnostic, run_package, main
+rust	scripts/check-dependency-graph.sh	template-only	absent	70	-
+rust	scripts/check-file-size.rs	modified	adapted path	553	limits_for, should_exclude, has_valid_extension, count_lines, relative_path, check_directory, escape_annotation_property, escape_annotation_message, warning_annotation, changed_files, should_annotate, print_warnings, print_violations, main
+rust	scripts/check-pipeline-status.sh	template-only	absent	137	-
+rust	scripts/check-release-needed.rs	modified	adapted path	277	get_arg, set_output, check_version_on_crates_io, split_docker_image, check_docker_hub_tag, check_github_release, docker_hub_image_to_check, release_is_complete, get_max_published_version, main
+rust	scripts/check-required-docs.sh	template-only	absent	101	-
+rust	scripts/check-version-modification.rs	modified	adapted path	150	exec, merge_base, versions, check_versions, main
+rust	scripts/check-web-archive.mjs	template-only	absent	437	setOutput, extractFailureSections, extractBrokenLinks, extractBrokenUrls, splitRecoveredUrls, checkWaybackMachine, validateLycheeReport, formatTimestamp, reportUnarchivableLinks, reportArchivedLinks, reportUnarchivedUrls, main
+rust	scripts/check-web-archive.test.mjs	template-only	absent	231	-
+rust	scripts/check-workflow-tools.rs	template-only	absent	425	jobs, is_comment, missing_installs, pinned_tool_versions, verify_tool_version, main
+rust	scripts/collect-changelog.rs	modified	adapted path	237	get_arg, get_rust_root, get_cargo_toml_path, get_changelog_dir, get_changelog_path, get_version_from_cargo, strip_frontmatter, collect_fragments, update_changelog, remove_fragments, main
+rust	scripts/crates-publish-preflight.mjs	template-only	adapted path	65	publishProbeBody, checkCratePublisher
+rust	scripts/crates-publish-preflight.test.mjs	template-only	absent	74	-
+rust	scripts/create-changelog-fragment.rs	modified	adapted path	277	get_arg, get_rust_root, get_changelog_dir, get_category, generate_timestamp, generate_stop_commands_token, print_fragment_content, write_fragment, main
+rust	scripts/create-github-release.rs	modified	adapted path	534	get_changelog_path, get_arg, badge_escape, docker_hub_tag_query, docker_hub_badge, get_changelog_for_version, build_release_payload, build_crate_artifact_badges, is_existing_release_error, parse_first_json_object, normalize_changelog_blob_path, full_changelog_url, cap_release_notes, main
+rust	scripts/desktop-release-resolve.sh	template-only	absent	58	-
+rust	scripts/detect-code-changes.rs	modified	adapted path	980	exec_in, set_output, commit_parents, valid_sha, is_ancestor, workflow_runs, code_receipt, completed_successfully, green_pr_base, green_push_base, get_changed_files_in_repo, path_prefix, package_relative_path, is_excluded_from_code_changes, is_manifest_or_lockfile_change, is_docs_change, code_change_pattern, included_changed_files, main
+rust	scripts/detect-javascript.mjs	template-only	absent	32	detectJavaScript
+rust	scripts/detect-javascript.test.mjs	template-only	absent	59	fixture
+rust	scripts/extract-artifacts.py	template-only	absent	80	safe_destination, extract_artifacts
+rust	scripts/fixtures/lychee-report.md	template-only	absent	35	-
+rust	scripts/get-bump-type.rs	modified	adapted path	166	get_arg, get_rust_root, get_changelog_dir, set_output, bump_priority, parse_frontmatter, determine_bump_type, main
+rust	scripts/get-version.rs	modified	adapted path	63	set_output, main
+rust	scripts/git-config.rs	same	identical	62	get_arg, run_command, main
+rust	scripts/github-output.rs	template-only	adapted path	124	main, write_output, write_output_to, write_record, output_error
+rust	scripts/github_cli_retry.py	template-only	absent	60	retryable_command, run_gh
+rust	scripts/install-rust-script.sh	template-only	adapted path	27	-
+rust	scripts/issue-237.test.mjs	template-only	absent	89	-
+rust	scripts/javascript-first-auto.test.mjs	template-only	absent	61	fixture
+rust	scripts/javascript-first-provenance.test.mjs	template-only	absent	56	fixture
+rust	scripts/javascript-first.test.mjs	template-only	absent	65	fixture
+rust	scripts/package-desktop.sh	template-only	absent	22	-
+rust	scripts/preflight-credentials.sh	template-only	absent	302	origin
+rust	scripts/prepare-audit-source.sh	template-only	absent	16	-
+rust	scripts/publish-crate.rs	modified	adapted path	355	get_arg, needs_cd, set_output, classify_failure, main
+rust	scripts/read-job-cancel-in-progress.sh	template-only	absent	70	indent_of, is_blank, normalise, read_concurrency
+rust	scripts/recheck-broken-links.mjs	template-only	absent	334	parseLycheeFailures, parseAcceptRanges, extractLycheeRequestOptions, isTransientStatus, recheckUnanswered, allFailuresRecovered, main
+rust	scripts/recheck-broken-links.test.mjs	template-only	absent	510	once
+rust	scripts/registry.rs	template-only	adapted path	336	main, with_retries, bounded_agent, fetch_body, get_body_once, get_body_with_policy, get_body, or_exit, parse_semver, parse_max_version_name, parse_max_version, max_published_name, max_published, version_exists, validate_crate_version, artifact_exists
+rust	scripts/release-content.rs	template-only	absent	128	main, release_headings, extract_section, release_notes
+rust	scripts/release-index.rs	template-only	absent	240	main, git, paths
+rust	scripts/release-naming.rs	template-only	absent	133	is_root_rust_root, is_multi_language_rust_root, tag_prefix_for_rust_root, normalize_release_version, build_release_tag, build_release_name, normalized_language, normalized_single_language_name, badge_escape, build_crates_io_badge, build_docs_rs_badge
+rust	scripts/retry-npm.sh	template-only	absent	14	-
+rust	scripts/run-javascript-first-auto.mjs	template-only	absent	40	-
+rust	scripts/run-javascript-first.sh	template-only	absent	19	-
+rust	scripts/run-with-budget-warning.sh	template-only	absent	152	-
+rust	scripts/rust-paths.rs	modified	adapted path	349	repository_relative_root, get_rust_root, get_cargo_toml_path, get_cargo_lock_path, get_changelog_dir, get_changelog_path, needs_cd, parse_rust_root_from_args, get_package_manifest_path, read_package_info, has_package_section, has_workspace_section, resolve_workspace_member_manifest, parse_workspace_members, is_publish_false, find_value_in_table, package_version_is_inherited, main
+rust	scripts/security_inputs.py	template-only	absent	195	affected, git, scanners_between, is_ancestor, verified_scans, push_scanners, select, outputs, main
+rust	scripts/simulate-fresh-merge.sh	template-only	absent	113	-
+rust	scripts/smoke-test-published-crate.rs	template-only	absent	575	get_arg, parse_count_arg, set_output, should_skip_smoke_test, default_lib_name, manifest_value, detect_entrypoints, read_entrypoints, output_text, preview_lines, run_status, retry, make_temp_dir, install_binaries, installed_binary_path, check_cli_entrypoints, toml_string, library_consumer_manifest, library_consumer_main, main, check_library_entrypoint, run_smoke_test, main
+rust	scripts/test-scripts.sh	template-only	absent	87	-
+rust	scripts/unacquired-jobs.py	template-only	absent	207	trace, gh, gh_json, never_started, unacquired, decide, page_items, fetch_unacquired, is_newest_run, command_list, command_rerun, main
+rust	scripts/verify-javascript-provenance.mjs	template-only	absent	21	-
+rust	scripts/verify-manifest.sh	template-only	absent	20	-
+rust	scripts/version-and-commit.rs	modified	adapted path	855	get_arg, get_changelog_dir, get_changelog_path, set_output, exec, exec_check, is_repository_rule_refusal, fetch_release_tip, git_tree, verify_synchronized_source, push_release, update_cargo_toml, update_cargo_lock, get_crate_name, check_tag_exists, strip_frontmatter, remove_changelog_fragments, collect_changelog, collect_changelog_with_date, count_changelog_fragments, verify_release_write, main
+rust	scripts/version-and-commit/crates-io.rs	template-only	absent	79	-
+rust	scripts/version-and-commit/source-guard.rs	template-only	absent	357	tree, content, toml, json, strip_toml_version, local_versions, normalized_lock, metadata_equivalent, independent_root, has_external_path, unrelated_sibling, equivalent, verify
+rust	scripts/version-and-commit/tests.rs	template-only	absent	440	temp_dir, cargo_lock_update_scopes_to_named_package_entry, cargo_lock_update_is_idempotent_when_version_already_matches, cargo_lock_update_returns_false_when_lock_file_is_absent, cargo_lock_update_returns_false_when_package_entry_is_absent, changelog_collection_removes_consumed_fragments_and_keeps_readme, rebase_must_run_before_staging_the_version_bump, repository_rules_are_classified_before_the_rebase_retry, transport_and_ref_rejections_are_distinct_from_repository_rules, write_changelog, anchored, verification_accepts_a_consistent_release_write, verification_requires_the_changelog_entry_only_when_fragments_were_collected, verification_fails_when_a_fragment_leaks_past_the_release, collection_rejects_unreadable_fragments_before_mutation, counting_and_verification_reject_fragment_directory_read_errors, verification_fails_when_the_lock_disagrees_with_the_manifest, fragment_counting_ignores_the_readme, collection_and_verification_ignore_fenced_release_headings
+rust	scripts/wait-for-crate.rs	template-only	absent	512	get_arg, set_output, parse_count_arg, index_path, index_url, api_url, index_body_has_version, combine, failure_message, check_registry, crate_version_visibility, should_skip_crate_wait, main
+rust	scripts/workflow_receipts.py	template-only	absent	121	valid_sha, positive_int, read_page, workflow_runs, attempt_jobs, successful_jobs, still_successful_attempt, main
+python	.github/actionlint.yaml	template-only	absent	13	-
+python	.github/actions/artifact/action.yml	template-only	absent	36	-
+python	.github/actions/artifact/dist/835.index.mjs	template-only	absent	17237	collapseContiguousByteRanges, memcpy, joinUint8Arrays, toArrayBufferView, toArrayBufferViewAsyncIterator, rebaseValueOffsets, compareArrayLike, fromAsyncIterable, fromDOMStream, fromNodeStream, valueToString, bigIntToNumber, divideBigInts, BigNum, SignedBigNum, UnsignedBigNum, DecimalBigNum, bigNumToNumber, bigNumToString, bigNumToBigInt, unsignedBigNumToString, strideForType, getVisitFn, getVisitFnByTypeId, inferDType, uint16ToFloat64, float64ToUint16, wrapSet, wrapGet, clampRange, createElementComparator, createArrayLikeComparator, createMapComparator, createVectorComparator, createObjectComparator, createSubElementsComparator, compareArray, compareVector, compareObject, bit_getBool, getBit, bit_setBool, truncateBitmap, packBools, popcnt_bit_range, popcnt_array, popcnt_uint32, data_makeData, computeChunkNullable, computeChunkNullCounts, computeChunkOffsets, sliceChunks, binarySearch, isChunkedValid, wrapChunkedCall1, wrapChunkedCall2, wrapChunkedIndexOf, nullIndexOf, indexOfNull, indexOfValue, indexOfUnion, vectorIterator, vector_makeVector, unwrapInputs, createIsValidFunction, valueToCase, roundLengthUpToNearest64Bytes, resizeArray, unionToMessageHeader, unionListToMessageHeader, unionToType, unionListToType, mergeMaps, generateDictionaryMap, schemaFromJSON, recordBatchFromJSON, dictionaryBatchFromJSON, schemaFieldsFromJSON, fieldChildrenFromJSON, fieldNodesFromJSON, buffersFromJSON, nullCountFromJSON, variadicBufferCountsFromJSON, fieldFromJSON, customMetadataFromJSON, indexTypeFromJSON, typeFromJSON, messageHeaderFromJSON, decodeMessageHeader, decodeSchema, decodeRecordBatch, decodeDictionaryBatch, decodeBufferRegion, decodeFieldNode, decodeFieldNodes, decodeBuffers, decodeVariadicBufferCounts, decodeSchemaFields, decodeFieldChildren, decodeField, decodeCustomMetadata, decodeMessageCustomMetadata, decodeIndexType, decodeFieldType, decodeBodyCompression, encodeSchema, encodeField, encodeRecordBatch, encodeBodyCompression, encodeDictionaryBatch, encodeFieldNode, encodeBufferRegion, intAsHex, toIntervalDayTimeInt32Array, toIntervalMonthDayNanoInt32Array, toIntervalDayTimeObjects, toIntervalMonthDayNanoObjects, hexStringToBytes, binaryDataFromJSON, parseViewDataFromJSON, binaryViewDataFromJSON, utf8ViewDataFromJSON, compareConstructor, compareAny, compareInt, compareFloat, compareFixedSizeBinary, compareDate, compareTimestamp, compareTime, compareList, compareStruct, compareUnion, compareDictionary, compareInterval, compareDuration, compareFixedSizeList, compareMap, compareSchemas, compareFields, typecomparator_compareTypes, distributeVectorsIntoRecordBatches, uniformlyDistributeChunksAcrossRecordBatches, distributeChildren, makeTable, tableFromArrays, ensureSameLengthData, collectDictionaries, checkForMagicArrowString, shouldAutoDestroy, readAllAsync, fromArrowJSON, fromByteStream, fromAsyncByteStream, fromFileHandle, addBuffer, assembleUnion, assembleBoolVector, assembleFlatVector, assembleFlatListVector, assembleBinaryViewVector, assembleListVector, assembleNestedVector, binaryViewDataToJSON, writeAll, writeAllAsync, fieldToJSON, dictionaryBatchToJSON, recordBatchToJSON, toNodeStream, makeBuilder, factories_vectorFromArray, tableFromJSON, inferType, builderThroughIterable, builderThroughAsyncIterable, builderThroughNodeStream, recordBatchReaderThroughNodeStream, recordBatchWriterThroughNodeStream, toDOMStream, iterableAsReadableDOMStream, asyncIterableAsReadableDOMStream, builderThroughDOMStream, recordBatchReaderThroughDOMStream, recordBatchWriterThroughDOMStream, tableFromIPC, tableToIPC
+python	.github/actions/artifact/dist/extract.py	template-only	absent	75	extract_archive
+python	.github/actions/artifact/dist/index.mjs	template-only	absent	89	-
+python	.github/actions/artifact/dist/licenses.txt	template-only	absent	426	-
+python	.github/actions/artifact/extract.py	template-only	absent	75	extract_archive
+python	.github/actions/artifact/files.mjs	template-only	absent	84	parsePatterns, included, walk, findFiles, packagePages
+python	.github/actions/artifact/index.mjs	template-only	absent	44	main
+python	.github/actions/artifact/package-lock.json	template-only	absent	3421	-
+python	.github/actions/artifact/package.json	template-only	absent	28	-
+python	.github/actions/artifact/transport.mjs	template-only	absent	89	isTransient, withRetry, uploadWithRetry, discoverArtifactsWithRetry, downloadWithRetry
+python	.github/actions/deploy-pages/action.yml	template-only	absent	18	-
+python	.github/actions/deploy-pages/deploy.mjs	template-only	absent	272	isTransient, describe, hint, githubApi, oidcToken, deployPages, existingDeployment, pagesUrl, cancel, main, fail
+python	.github/actions/deploy-pages/index.mjs	template-only	absent	4	-
+python	.github/codeql/codeql-config.yml	template-only	absent	7	-
+python	.github/dependabot.yml	modified	adapted path	57	-
+python	.github/workflows/dependabot-health.yml	template-only	absent	76	health, pipeline-status
+python	.github/workflows/dependency-audit.yml	template-only	absent	79	python-audit, npm-audit
+python	.github/workflows/docs.yml	template-only	absent	163	build, deploy, pipeline-status
+python	.github/workflows/links.yml	template-only	absent	190	link-checker, pipeline-status
+python	.github/workflows/release.yml	modified	adapted path	1077	detect-changes, lint, validate-docs, pre-commit, dependency-audit, release-preflight, test, build, changelog, docker-build, auto-release, manual-release, docker-publish-config, docker-publish-build, docker-publish, pipeline-status
+python	.github/workflows/rerun-unacquired.yml	template-only	adapted path	59	rerun, pipeline-status
+python	.github/workflows/security.yml	template-only	absent	142	dependency-audit, codeql, dependency-review, pipeline-status
+python	.github/workflows/workflows.yml	template-only	absent	297	actionlint, zizmor, shellcheck, artifact-roundtrip, pipeline-status
+python	.github/zizmor.yml	template-only	absent	15	-
+python	.pre-commit-config.yaml	template-only	adapted path	38	-
+python	.python-version	template-only	adapted path	1	-
+python	pyproject.toml	modified	adapted path	175	-
+python	scripts/audit-npm-locks.sh	template-only	absent	66	-
+python	scripts/audit_dependencies.py	template-only	absent	164	run, python_executable, project_install_target, audit_dependencies
+python	scripts/bump_version.py	template-only	absent	177	get_current_version, bump_version, update_pyproject, update_changelog, main
+python	scripts/check-dependency-graph.sh	template-only	absent	65	-
+python	scripts/check-deprecated-packages.mjs	template-only	absent	110	collectRegistryPackages, readVersion, annotation, checkDeprecations, main
+python	scripts/check-links.sh	template-only	absent	43	-
+python	scripts/check-pipeline-status.sh	template-only	absent	144	-
+python	scripts/check-required-docs.sh	template-only	absent	101	-
+python	scripts/check_codeql_results.py	template-only	absent	205	valid_reference, valid_notification, validate_notifications, validate_report, interpreter_errors, main
+python	scripts/check_dependabot_health.py	template-only	absent	153	find_stuck, list_pulls, escape_command, main
+python	scripts/check_dist_size.py	template-only	absent	89	annotation, largest_members, check_dist_size, main
+python	scripts/check_file_size.py	template-only	absent	281	should_exclude, find_files, count_lines, classify_line_count, check_directory, escape_annotation_property, escape_annotation_message, warning_annotation, print_warnings, print_violations, main
+python	scripts/check_release.py	template-only	absent	229	request_json, pypi_url, artifact_exists, pypi_release_exists, get_github_release, github_release_exists, check_release, wait_for_pypi, main
+python	scripts/check_web_archive.py	template-only	absent	240	extract_broken_urls, split_recovered_urls, fetch_json, check_wayback_machine, format_timestamp, set_output, report_archived, report_unarchived, main
+python	scripts/check_zizmor_compatibility.py	template-only	absent	94	read_pins, gh_json, check_compatibility, main
+python	scripts/create_github_release.py	template-only	absent	358	print_untrusted, run_command, extract_changelog_entry, append_pypi_badge_if_missing, release_notes_size, truncate_to_bytes, build_changelog_url, cap_release_notes, create_release, get_pyproject_value, resolve_python_layout, main
+python	scripts/create_manual_changeset.py	template-only	absent	253	get_branch_name, get_username, has_scriv, create_with_scriv, create_manual_fragment, main
+python	scripts/detect_code_changes.py	template-only	absent	174	git, set_output, get_changed_files, is_excluded_from_code_changes, is_docs_change, detect_change_types, detect_changes
+python	scripts/format_release_notes.py	template-only	absent	262	run_gh_command, get_release_body, find_pr_for_commit, format_release_body, update_release, get_package_name, main
+python	scripts/github_cli.py	template-only	absent	50	run_gh
+python	scripts/install-lychee.sh	template-only	absent	69	-
+python	scripts/install-python-dependencies.sh	template-only	absent	8	-
+python	scripts/lychee_report.py	template-only	absent	34	failure_lines, failure_entry
+python	scripts/preflight-credentials.sh	template-only	absent	358	-
+python	scripts/publish_to_pypi.py	template-only	absent	172	run_command, clean_build_artifacts, build_package, check_package, check_distribution_sizes, publish_package, main
+python	scripts/read-job-cancel-in-progress.sh	template-only	absent	108	normalize, concurrency_value
+python	scripts/read_manifest.py	template-only	absent	76	read_field, main
+python	scripts/recheck_broken_links.py	template-only	absent	432	parse_lychee_failures, parse_accept_ranges, extract_lychee_request_options, is_transient_status, github_contents_api_url, request_timed_out, request_deadline, fetch_headers, default_fetch, recheck_unanswered, set_github_output, main
+python	scripts/release_naming.py	template-only	absent	104	detect_python_layout, normalize_version, get_tag_prefix, build_release_tag, build_release_title, build_pypi_badge, has_release_badge
+python	scripts/rerun_unacquired.py	template-only	absent	120	github_json, annotation_messages, allocation_failures, rerun, main
+python	scripts/retry-npm.sh	template-only	absent	19	-
+python	scripts/run-with-budget-warning.sh	template-only	absent	289	-
+python	scripts/simulate-fresh-merge.sh	template-only	absent	77	-
+python	scripts/smoke_test_published_package.py	template-only	absent	397	format_command, print_stream, run_command, load_pyproject, nested_mapping, import_names_from_wheel_packages, package_metadata, venv_python, venv_script, create_virtualenv, install_published_package, verify_imports, preview_output, print_preview, verify_console_scripts, build_parser, main
+python	scripts/validate_changeset.py	template-only	absent	240	validate_content, validate_fragment_content, run_git, get_comparison, get_diff_files, get_pr_changes, validate_pr, main
+python	scripts/version_and_commit.py	template-only	absent	623	run_command, set_github_output, parse_version, get_current_version, get_repo_root, dispatch_release_retry, classify_push_failure, run_git_capturing, push_branch_with_retry, configure_git, git_text, assert_clean_checkout, release_tree, normalized_manifest, normalized_lock, attest_release, check_remote_changes, main
+js	.github/actions/artifact-transport/README.md	template-only	absent	49	-
+js	.github/actions/artifact-transport/action.yml	template-only	absent	49	-
+js	.github/actions/artifact-transport/extract.mjs	template-only	absent	123	entryTarget, ensureDirectory, extractArchive, downloadArtifactArchive
+js	.github/actions/artifact-transport/index.mjs	template-only	absent	72	main
+js	.github/actions/artifact-transport/package-lock.json	template-only	absent	3080	-
+js	.github/actions/artifact-transport/package.json	template-only	absent	22	-
+js	.github/actions/artifact-transport/run/action.yml	template-only	absent	23	-
+js	.github/actions/artifact-transport/search.mjs	template-only	absent	53	artifactSearch
+js	.github/actions/publish-dockerhub/action.yml	template-only	absent	66	-
+js	.github/actions/root-cache/action.yml	template-only	absent	25	-
+js	.github/actions/setup-buildx-resilient/action.yml	template-only	absent	109	-
+js	.github/actions/setup-bun/action.yml	template-only	absent	33	-
+js	.github/codeql/accepted-findings.json	template-only	absent	1	-
+js	.github/codeql/codeql-config.yml	template-only	absent	3	-
+js	.github/dependabot.yml	modified	adapted path	15	-
+js	.github/workflows/example-app.yml	template-only	absent	547	web-build, pages-prerequisite, pages-deploy, desktop-package, android-build, ios-build, preview-tools, preview-regen, pipeline-status
+js	.github/workflows/javascript-first-example.yml	template-only	absent	151	javascript-first, rust-check, rust-build, rust-test, rust-package, rust-container, rust-publish
+js	.github/workflows/javascript-first-gate.yml	template-only	absent	91	javascript-first
+js	.github/workflows/links.yml	template-only	absent	241	link-checker, pipeline-status
+js	.github/workflows/npm-lock-audit.yml	template-only	absent	56	npm-audit
+js	.github/workflows/release.yml	modified	adapted path	1144	detect-changes, test-compilation, check-file-line-limits, version-check, changeset-check, lint, test, docker-build, validate-docs, npm-audit, release-preflight, release, instant-release, docker-publish-config, docker-publish-build, docker-publish, changeset-pr, pipeline-status
+js	.github/workflows/rerun-unacquired.yml	template-only	adapted path	59	rerun
+js	.github/workflows/security.yml	template-only	absent	255	scope, codeql, dependency-graph, dependency-review, npm-audit, pipeline-status
+js	.github/workflows/workflows.yml	template-only	absent	304	actionlint, shellcheck, status-gate-coverage, zizmor, artifact-roundtrip, pipeline-status
+js	.github/zizmor.yml	template-only	absent	33	-
+js	.husky/pre-commit	template-only	absent	2	-
+js	docs/case-studies/issue-23/data/hive-mind-ci.yml	template-only	absent	1	-
+js	docs/case-studies/issue-23/data/hive-mind-release.yml	template-only	absent	2281	-
+js	docs/case-studies/issue-40/rust-template/release.yml	template-only	absent	488	-
+js	docs/case-studies/issue-41/data/hive-mind-check-file-line-limits.sh	template-only	absent	73	-
+js	docs/case-studies/issue-41/data/js-template-check-file-line-limits-before.sh	template-only	absent	52	-
+js	docs/case-studies/issue-41/data/js-template-release.yml	template-only	absent	537	-
+js	docs/case-studies/issue-41/data/rust-template-release.yml	template-only	absent	488	-
+js	docs/case-studies/issue-56/data/deep-sdk-gh-pages.yml	template-only	absent	85	-
+js	docs/case-studies/issue-56/data/vk-bot-desktop-js-workflow.yml	template-only	absent	1357	-
+js	docs/case-studies/issue-58/data/csharp-template-release.yml	template-only	absent	485	-
+js	docs/case-studies/issue-58/data/python-template-release.yml	template-only	absent	354	-
+js	docs/case-studies/issue-58/data/rust-template-release.yml	template-only	absent	657	-
+js	experiments/budget-runner-demo.sh	template-only	absent	17	-
+js	experiments/issue-141-multilang-ignore-list.sh	template-only	absent	13	-
+js	experiments/test-issue75-buildx-mirror-fallback.sh	template-only	absent	130	-
+js	package.json	modified	adapted path	109	-
+js	scripts/artifact-files.mjs	template-only	absent	77	gnuTar, collectArtifactFiles, packagePages
+js	scripts/artifact-transport.mjs	template-only	absent	118	isTransientArtifactError, retryArtifact, uploadArtifactWithRetry, downloadArtifactsWithRetry
+js	scripts/bootstrap-dependencies.mjs	template-only	absent	90	writeOutputs, bootstrapDependencies
+js	scripts/changeset-version.mjs	template-only	absent	68	-
+js	scripts/check-artifact-archive.mjs	template-only	absent	249	-
+js	scripts/check-changesets.mjs	template-only	absent	128	setOutput, extractChangesetFrontmatter, isMarkdownChangesetCandidate, hasValidChangesetFrontmatter, countChangesetFiles, checkChangesets
+js	scripts/check-ci-workflows.mjs	template-only	absent	150	checkWorkflowPolicy, checkZizmor, workflowFiles, checkSelfRepositoryPolicy
+js	scripts/check-codeql-results.mjs	template-only	adapted path	289	reportsIn, describeNotification, validNotification, invocationDiagnostics, findingKey, loadAcceptedFindings, describeFinding, checkFinding, validInvocations, checkRun, checkReport, checkInterpreter, checkCodeqlResults
+js	scripts/check-dependency-graph.sh	template-only	absent	90	-
+js	scripts/check-deprecated-packages.mjs	template-only	absent	146	lockedVersions, deprecation, checkDeprecatedPackages, escapeAnnotation, main
+js	scripts/check-desktop-compat.mjs	template-only	absent	137	checkHeaders
+js	scripts/check-docker-build.mjs	template-only	absent	112	clean, evaluateDockerBuildConfig, setOutput, isCliEntryPoint, main
+js	scripts/check-docker-publish.mjs	template-only	absent	143	clean, hasExplicitTag, normalizeRelativePath, fileExists, directoryExists, evaluateDockerPublishConfig, setOutput, isCliEntryPoint, main
+js	scripts/check-file-line-limits.sh	template-only	absent	127	-
+js	scripts/check-javascript-syntax.mjs	template-only	absent	123	packageType, checkSyntax
+js	scripts/check-mjs-syntax.sh	template-only	absent	17	-
+js	scripts/check-npm-tarball-size.mjs	template-only	absent	100	validPackFile, normalizePackReport, validatePackReport, checkNpmTarballSize, reportNpmTarballSizeError
+js	scripts/check-package-manager.mjs	template-only	absent	137	parsePackageManagerName, main
+js	scripts/check-pages.sh	template-only	absent	77	-
+js	scripts/check-pipeline-status.sh	template-only	absent	223	-
+js	scripts/check-preview-tools.sh	template-only	absent	33	-
+js	scripts/check-release-needed.mjs	template-only	absent	125	setOutput, getPackageInfo, checkVersionOnNpm, main
+js	scripts/check-required-docs.sh	template-only	absent	115	-
+js	scripts/check-secrets.mjs	template-only	absent	250	octal, paxPath, tarHeader, readTarEntries, scanCompressed, runScanner, archiveScanner, checkSecrets
+js	scripts/check-staged-formatting.mjs	template-only	absent	31	checkStagedFormatting
+js	scripts/check-status-gate-covers-all-jobs.mjs	template-only	absent	189	listJobs, getJobBlock, listNeededJobs, main
+js	scripts/check-stored-analysis.mjs	template-only	absent	50	checkStoredAnalysis
+js	scripts/check-tool-freshness.mjs	template-only	absent	81	toolPins, compareTools
+js	scripts/check-version.mjs	template-only	absent	40	-
+js	scripts/check-web-archive.mjs	template-only	absent	493	setOutput, extractBrokenLinks, extractBrokenUrls, splitRecoveredUrls, parseWaybackSnapshot, fetchWaybackSnapshot, validateLookupOptions, checkWaybackMachine, formatTimestamp, reportUnarchivableLinks, reportArchivedLinks, reportUnarchivedUrls, reportLookupSummary, readRequiredReport, main
+js	scripts/create-github-release.mjs	template-only	absent	333	parseArgs, assignOptionValue, readOptionValue, extractReleaseNotes, getUtf8ByteLength, truncateToUtf8Bytes, buildTaggedChangelogUrl, buildTruncatedReleaseNotesNotice, limitReleaseNotesBytes, buildReleasePayload, formatGhOutput, getGhExitDescription, createRelease, main, isCliEntryPoint
+js	scripts/create-manual-changeset.mjs	template-only	absent	103	-
+js	scripts/debug-print.mjs	template-only	absent	113	readEnvVar, isDebugEnabled, format, formatDebugLines, debugWith, debug
+js	scripts/deploy-pages.mjs	template-only	absent	346	oidcToken, existingDeployment, createDeployment, createWithRetry, cancel, pollUntilFinal, validate, deployPages, annotation, verifySite, main
+js	scripts/detect-code-changes.mjs	template-only	absent	366	getPackagePathPrefix, toPackagePaths, execGit, execGitRaw, parseRawDiff, parseLsTree, isPlaceholderSide, isPlaceholderRecord, readBlobFromGit, setOutput, getChangedRecords, isExcludedFromCodeChanges, detectChanges
+js	scripts/format-github-release.mjs	template-only	absent	110	-
+js	scripts/format-release-notes-helpers.mjs	template-only	absent	120	normalizeReleaseVersionForBadge, encodeShieldsStaticBadgeSegment, buildNpmVersionBadge, hasGeneratedNpmBadge, normalizeMarkdown, buildReleaseDescription
+js	scripts/format-release-notes.mjs	template-only	absent	183	-
+js	scripts/github-actions-log.mjs	template-only	absent	38	isGitHubActions, printUntrusted
+js	scripts/github-api-evidence.mjs	template-only	absent	35	validateReleaseData, validatePullRequestPages
+js	scripts/github-api.mjs	template-only	absent	147	isTransient, isTransientReadReply, retryRead, readGhJson, describe, githubApi
+js	scripts/github-release-state.mjs	template-only	absent	52	githubReleaseExists, publicRelease
+js	scripts/install-git-hooks.mjs	template-only	absent	51	installGitHooks
+js	scripts/install-lychee.sh	template-only	absent	67	-
+js	scripts/instant-version-bump.mjs	template-only	absent	173	-
+js	scripts/js-paths.mjs	template-only	absent	173	getJsRoot, getPackageJsonPath, getPackageLockPath, getChangesetDir, getCdPrefix, needsCd, resetCache, parseJsRootConfig
+js	scripts/land-via-pull-request.mjs	template-only	absent	515	readEnv, sleep, pullRequestBranchName, findOpenPullRequest, isTransientMergeFailure, mergePullRequestWithRetry, waitForPullRequestChecks, createReleaseValidationCheck, defaultBody, findOrCreatePullRequest, defaultRunUrl, resolveLandingOptions, landViaPullRequest
+js	scripts/lint-changed-files.mjs	template-only	absent	41	changesLintConfig, filterWarningsToChangedFiles, lintExitCode
+js	scripts/lint.mjs	template-only	absent	125	git, resolveBaseRef, collectChangedFiles, warningScope, main
+js	scripts/lychee-report.mjs	template-only	absent	53	validateLycheeReport, extractErrorsSection, reportLink
+js	scripts/markdown-lines.mjs	template-only	absent	39	markdownLines
+js	scripts/merge-changesets.mjs	template-only	absent	279	generateChangesetName, parseChangeset, getHighestBumpType, createMergedChangeset, main
+js	scripts/npm-audit-report.mjs	template-only	absent	326	rank, isNonBreakingFix, vulnerabilitiesOf, validateAdvisory, validateVulnerability, ownAdvisories, collectAdvisories, classify, escapeData, escapeProperty, escapeCell, render, report, runAudit, main
+js	scripts/npm-registry.mjs	template-only	absent	116	getNpmRegistryFromEnv, normalizeRegistryUrl, encodePackageName, buildPackageMetadataUrl, buildPackageVersionUrl, isPackageVersionPublished, assertVersionDocument
+js	scripts/package-info.mjs	template-only	absent	99	parsePackageInfo, readPackageInfo, escapeRegExp, getChangesetVersionTypeRegex, formatChangesetHeader, formatNpmPackageVersion
+js	scripts/pr-comparison.mjs	template-only	absent	85	git, getPrComparison, getPrChanges, isTrustedReleasePr
+js	scripts/preflight-credentials.sh	template-only	absent	449	-
+js	scripts/publish-failure-classifier.mjs	template-only	absent	98	isPayloadTooLargeFailure, buildPublishFailureGuidance, isNonRetryableFailure, buildAuthFailureGuidance
+js	scripts/publish-retry.mjs	template-only	absent	232	sleep, isAlreadyPublishedError, waitForVersionOnRegistry, shouldVerify, verificationOutcome, publishWithRetry
+js	scripts/publish-to-npm.mjs	template-only	absent	326	detectPublishFailure, verifyPublished, setOutput, runChangesetPublish, analyzePublishResult, runPublishCommand, main
+js	scripts/push-failure-classifier.mjs	template-only	absent	108	combinedOutput, isBlockedByRepositoryRule, isNonFastForward, isAuthenticationFailure, isTransientPushFailure
+js	scripts/push-main-with-rebase-retry.mjs	template-only	absent	236	parseArgs, defaultLabel, pushWithRecovery, main
+js	scripts/read-job-cancel-in-progress.sh	template-only	absent	106	indentation, is_blank, normalise, read_concurrency
+js	scripts/recheck-broken-links.mjs	template-only	absent	413	parseLycheeFailures, parseAcceptRanges, extractLycheeRequestOptions, isTransientStatus, githubContentsUrl, recoverViaGithub, recheckRuntime, recheckUnanswered, allFailuresRecovered, main
+js	scripts/release-metadata.mjs	template-only	absent	131	allowedMetadataPaths, isAllowedReleaseChange, assertMetadataDiff, assertReleaseMetadataOnly, stageReleaseMetadata
+js	scripts/release-naming.mjs	template-only	absent	74	isMultiLanguage, getDefaultTagPrefix, getReleaseTagPrefix, normalizeReleaseVersion, buildReleaseTag, buildReleaseTitle
+js	scripts/release-publication.mjs	template-only	absent	66	assertValidatedRelease, prepareReleasePublication
+js	scripts/rerun-unacquired.mjs	template-only	absent	307	neverStarted, isUnacquired, failedGateStep, aggregateFailure, confirmAcquisitionFailures, classifyJobs, listJobs, reasonToSkip, rerunUnacquired, reportUnacquired, client, main
+js	scripts/retry-install.sh	template-only	absent	15	-
+js	scripts/run-command.mjs	template-only	absent	86	runCommand, runStrict
+js	scripts/run-with-budget-warning.sh	template-only	absent	328	-
+js	scripts/sanitize-npm-userconfig.mjs	template-only	absent	76	removeAlwaysAuthEntries, sanitizeNpmUserConfig, isMainModule
+js	scripts/security-scope.mjs	template-only	absent	87	scanners, changes
+js	scripts/setup-npm.mjs	template-only	absent	273	parseVersion, compareVersions, isVersionAtLeast, isSupportedNpmVersion, isSupportedNodeVersion, selectLatestSupportedNpmRelease, fetchNpmRegistryMetadata, resolveLatestSupportedNpmRelease, tryStandardInstall, tryCurlTarball, tryNpxInstall, tryCorepack, tryStrategy, failUnsupportedNodeVersion, failUnsupportedNpmVersion, setupNpm, isMainModule
+js	scripts/setup-preview-gh.sh	template-only	absent	29	-
+js	scripts/simulate-fresh-merge.sh	template-only	absent	90	-
+js	scripts/smoke-test-package.mjs	template-only	absent	543	parsePositiveInteger, readCliOptions, parseBoolean, readOption, readPositiveOption, parseCommandArgs, parseArgs, getInstalledPackageJsonPath, readJsonFile, getBinEntries, hasLibraryEntryPoint, resolveBinShim, formatOutputPreview, buildLibraryCheckSource, runCommand, sleep, installFromNpm, checkLibraryEntryPoint, checkCliEntryPoints, checkConfiguredLibraryEntryPoint, checkConfiguredCliEntryPoints, waitForHealth, checkServerEntryPoint, smokeTestPackage, isCliEntryPoint, main
+js	scripts/update-preview-images.mjs	template-only	absent	334	log, verbose, parseArgs, runNpm, ensureExampleAppBuild, createStaticServer, pngDimensions, reportPng, captureTile, main
+js	scripts/use-module.mjs	template-only	absent	120	candidates, describeModule, resolveNamedExport, loadInstalledModule, useModule, loadCommandStream, loadLinoArguments
+js	scripts/validate-changeset.mjs	template-only	absent	218	getAddedChangesetFiles, validateChangesetFile
+js	scripts/version-and-commit.mjs	template-only	absent	297	setOutput, getVersion, main
+js	scripts/version-lock.mjs	template-only	absent	72	readJson, nonVersionManifest, nonVersionLock, captureVersionTree, validateVersionTree, assertVersionOnlyChanges, syncVersionLock
+js	scripts/wait-for-npm.mjs	template-only	absent	370	parsePositiveInteger, readCliOptions, parseArgs, normalizeCheckResult, describeCheckResult, checkNpmVersion, sleep, readGithubOutputPath, setOutput, waitForNpmVersion, formatFailureMessage, isCliEntryPoint, main

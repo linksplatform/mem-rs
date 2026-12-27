@@ -109,6 +109,21 @@ struct ReleasePayload {
     body: String,
 }
 
+fn published(body: &[u8], tag: &str) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|data| {
+        data["tag_name"] == tag && data["draft"] == false && data["published_at"].is_string()
+    })
+}
+
+#[test]
+fn verify_published_tag() {
+    let release = br#"{"tag_name":"v1","draft":false,"published_at":"2026-12-27"}"#;
+    assert!(published(release, "v1"));
+    assert!(!published(release, "v2"));
+    assert!(!published(br#"{"tag_name":"v1","draft":true}"#, "v1"));
+    assert!(!published(b"already exists", "v1"));
+}
+
 fn main() {
     let version = match get_arg("release-version") {
         Some(v) => v,
@@ -182,15 +197,18 @@ fn main() {
 
     let output = child.wait_with_output().expect("Failed to wait on gh command");
 
-    if output.status.success() {
-        println!("Created GitHub release: {}", tag);
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("already exists") {
-            println!("Release {} already exists, skipping", tag);
-        } else {
-            eprintln!("Error creating release: {}", stderr);
-            exit(1);
-        }
+    if output.status.success() && published(&output.stdout, &tag) {
+        println!("Created GitHub release: {tag}");
+        return;
     }
+    // A lost POST response and an existing release both require a fresh read.
+    let existing = Command::new("gh")
+        .args(["api", &format!("repos/{repository}/releases/tags/{tag}")])
+        .output().expect("Read GitHub release");
+    if !existing.status.success() || !published(&existing.stdout, &tag) {
+        eprintln!("Could not confirm release {tag}: {} {}", String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&existing.stderr));
+        exit(1);
+    }
+    println!("Confirmed existing release {tag}");
 }

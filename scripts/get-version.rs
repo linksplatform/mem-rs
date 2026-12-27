@@ -63,22 +63,9 @@ fn get_cargo_toml_path(rust_root: &str) -> String {
     }
 }
 
-fn set_output(key: &str, value: &str) {
-    if let Ok(output_file) = env::var("GITHUB_OUTPUT") {
-        if let Err(e) = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&output_file)
-            .and_then(|mut f| {
-                use std::io::Write;
-                writeln!(f, "{}={}", key, value)
-            })
-        {
-            eprintln!("Warning: Could not write to GITHUB_OUTPUT: {}", e);
-        }
-    }
-    println!("Output: {}={}", key, value);
-}
+#[path = "github-output.rs"]
+mod github_output;
+use github_output::set_output;
 
 fn get_current_version(cargo_toml_path: &str) -> Result<String, String> {
     let content = fs::read_to_string(cargo_toml_path)

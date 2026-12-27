@@ -10,6 +10,7 @@ description = """
 Memory for linksplatform
 """
 readme = "README.md"
+exclude = ["/dev/log/"]
 keywords = ["memory", "linksplatform", "mmap", "allocator"]
 categories = ["memory-management"]
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env rust-script
 //! Publish package to crates.io
 //!
-//! This script publishes the Rust package to crates.io and handles
-//! the case where the version already exists.
+//! This script publishes the Rust package to crates.io after preflight.
+//! An existing publication is checked separately against the registry.
 //!
 //! Supports both single-language and multi-language repository structures:
 //! - Single-language: Cargo.toml in repository root
@@ -15,7 +15,7 @@
 //!   - CARGO_TOKEN: Alternative token name for backwards compatibility
 //!
 //! Outputs (written to GITHUB_OUTPUT):
-//!   - publish_result: 'success', 'already_exists', or 'failed'
+//!   - publish_result: 'success', 'auth_failed', or 'failed'
 //!
 //! ```cargo
 //! [dependencies]
@@ -24,7 +24,6 @@
 
 use std::env;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, exit};
 use regex::Regex;
@@ -79,14 +78,9 @@ fn needs_cd(rust_root: &str) -> bool {
     rust_root != "."
 }
 
-fn set_output(key: &str, value: &str) {
-    if let Ok(output_file) = env::var("GITHUB_OUTPUT") {
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&output_file) {
-            let _ = writeln!(file, "{}={}", key, value);
-        }
-    }
-    println!("Output: {}={}", key, value);
-}
+#[path = "github-output.rs"]
+mod github_output;
+use github_output::set_output;
 
 fn get_package_info(cargo_toml_path: &str) -> Result<(String, String), String> {
     let content = fs::read_to_string(cargo_toml_path)
@@ -129,28 +123,12 @@ fn main() {
     println!();
     println!("=== Attempting to publish to crates.io ===");
 
-    if token.is_none() {
-        println!("::warning::Neither CARGO_REGISTRY_TOKEN nor CARGO_TOKEN is set, attempting publish without explicit token");
-        println!();
-        println!("To fix this, ensure one of the following secrets is configured:");
-        println!("  - CARGO_REGISTRY_TOKEN (Cargo's native env var, preferred)");
-        println!("  - CARGO_TOKEN (alternative for backwards compatibility)");
-        println!();
-        println!("For organization secrets, you may need to map the secret name in your workflow:");
-        println!("  env:");
-        println!("    CARGO_REGISTRY_TOKEN: ${{{{ secrets.CARGO_TOKEN }}}}");
-        println!();
-    } else {
-        println!("Using provided authentication token");
-    }
-
-    // Build the cargo publish command
+    let Some(token) = token else {
+        eprintln!("::error::Configure CARGO_REGISTRY_TOKEN or CARGO_TOKEN for crates.io before releasing.");
+        exit(1);
+    };
     let mut cmd = Command::new("cargo");
-    cmd.arg("publish").arg("--locked").arg("--allow-dirty");
-
-    if let Some(t) = &token {
-        cmd.arg("--token").arg(t);
-    }
+    cmd.args(["publish", "--locked"]).env("CARGO_REGISTRY_TOKEN", token);
 
     // For multi-language repos, change to the rust directory
     if needs_cd(&rust_root) {
@@ -167,10 +145,7 @@ fn main() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let combined = format!("{}\n{}", stdout, stderr);
 
-        if combined.contains("already uploaded") || combined.contains("already exists") {
-            println!("Version {} already exists on crates.io - this is OK", version);
-            set_output("publish_result", "already_exists");
-        } else if combined.contains("non-empty token")
+        if combined.contains("non-empty token")
             || combined.contains("please provide a")
             || combined.contains("unauthorized")
             || combined.contains("authentication")

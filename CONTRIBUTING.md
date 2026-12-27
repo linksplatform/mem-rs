@@ -27,6 +27,14 @@ Thank you for your interest in contributing! This document provides guidelines a
    cargo build
    ```
 
+### Local CI checks
+
+With pre-commit, Rustfmt, Ruff, Node and actionlint on your PATH, run
+`pre-commit install` to check staged files. Run `pre-commit run --all-files`
+to check the entire checkout. Review and stage formatter edits before retrying.
+CI also checks the standalone example, markdown links, documentation sections,
+and line limits of 1,000 for source files and 2,500 for Markdown.
+
 ## Development Workflow
 
 1. **Create a feature branch**
@@ -276,6 +284,38 @@ Releases are managed through GitHub releases. The CI/CD pipeline automatically:
 2. Collects changelog fragments on merge to main
 3. Bumps version based on fragment bump types
 4. Creates GitHub releases
+
+### CI and release recovery
+
+Drafts run the Linux test suite and cross-platform compiler checks. Marking a PR
+ready starts the full native test matrix. Documentation-only changes still run
+the merge, workflow, documentation and lint checks. Scheduled checks also review
+remote links, open Dependabot updates and the dependency graph. Use the manual
+`checks` mode for full validation without publishing.
+
+Only the validated tip of main may publish. For trusted publishing, register
+`linksplatform/mem-rs` and `release.yml` on crates.io before setting the repository
+variable `CRATES_IO_TRUSTED_PUBLISHING=true`. Otherwise configure a scoped
+`CARGO_REGISTRY_TOKEN` or `CARGO_TOKEN` secret. The preflight sends metadata
+without a crate archive. A rejected push needs a review of branch rules or a
+fresh validation of the new tip. If publication stops after the tag lands,
+the next main push without pending fragments checks both public artifacts and
+resumes the missing step at the existing version. Check public state before
+using `instant`, which requests a new version.
+
+For a slow compiler check, inspect the four feature steps separately. Set the
+repository variable `CI_VERBOSE=1` for Cargo command details in the MSRV matrix
+and API request paths in runner recovery. Remove it to restore normal logging.
+
+For a failed GitHub-hosted job, inspect check annotations and runner assignment.
+After merge, the default-branch recovery workflow retries isolated capacity
+failures twice. The pipeline stays red until required jobs succeed. For a
+read-only diagnosis with an authenticated GitHub CLI, substitute the failed
+run number and attempt below. Omit `CI_VERBOSE` for normal output.
+
+```sh
+GITHUB_REPOSITORY=linksplatform/mem-rs RUN_ID=52103459770 ATTEMPT=1 CI_VERBOSE=1 python3 scripts/runner_recovery.py
+```
 
 ## Getting Help
 

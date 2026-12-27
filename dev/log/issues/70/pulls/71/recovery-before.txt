@@ -1,0 +1,39 @@
+F..F.F..
+======================================================================
+FAIL: test_gate_matches_multiple_shortages_across_job_list_orderings (test_recovery.Recovery.test_gate_matches_multiple_shortages_across_job_list_orderings)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gh-issue-solver-1798373032764/experiments/issue-70/test_recovery.py", line 45, in test_gate_matches_multiple_shortages_across_job_list_orderings
+    self.assertEqual(
+AssertionError: Lists differ: [] != ['Test (macos-26)', 'Test (windows-2025)']
+
+Second list contains 2 additional elements.
+First extra element 0:
+'Test (macos-26)'
+
+- []
++ ['Test (macos-26)', 'Test (windows-2025)']
+
+======================================================================
+FAIL: test_only_confirmed_acquisition_failure (test_recovery.Recovery.test_only_confirmed_acquisition_failure)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gh-issue-solver-1798373032764/experiments/issue-70/test_recovery.py", line 89, in test_only_confirmed_acquisition_failure
+    self.assertFalse(classify(MISSING | change))
+AssertionError: ['Test (macos-26)'] is not false
+
+======================================================================
+FAIL: test_pr_capacity_failure_and_independent_gate_failure (test_recovery.Recovery.test_pr_capacity_failure_and_independent_gate_failure)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gh-issue-solver-1798373032764/experiments/issue-70/test_recovery.py", line 37, in test_pr_capacity_failure_and_independent_gate_failure
+    self.assertFalse(recovery.classify(jobs, annotations))
+AssertionError: ['Test (macos-26)'] is not false
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.003s
+
+FAILED (failures=3)
+A newer run supersedes this one.
+Attempt already restarted or no longer failed.
+Retry eligible for run 100, attempt 1, jobs ['macOS']

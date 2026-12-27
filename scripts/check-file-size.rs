@@ -15,6 +15,7 @@ use std::process::exit;
 use walkdir::WalkDir;
 
 const MAX_LINES: usize = 1000;
+const MAX_DOC_LINES: usize = 2500;
 
 fn count_lines(path: &Path) -> Result<usize, std::io::Error> {
     let content = fs::read_to_string(path)?;
@@ -24,10 +25,11 @@ fn count_lines(path: &Path) -> Result<usize, std::io::Error> {
 struct Violation {
     file: String,
     lines: usize,
+    limit: usize,
 }
 
 fn main() {
-    println!("\nChecking Rust files for maximum {} lines...\n", MAX_LINES);
+    println!("\nChecking source files for maximum {} lines...\n", MAX_LINES);
 
     let cwd = std::env::current_dir().expect("Failed to get current directory");
     let mut violations: Vec<Violation> = Vec::new();
@@ -38,18 +40,20 @@ fn main() {
             entry.depth() == 0
                 || !matches!(entry.file_name().to_str(), Some("target" | ".git" | "node_modules"))
         })
-        .filter_map(Result::ok)
+        .map(|entry| entry.expect("Walk source tree"))
         .filter(|e| e.file_type().is_file())
     {
         let path = entry.path();
 
-        if !path.extension().is_some_and(|ext| ext == "rs") {
-            continue;
-        }
+        let limit = match path.extension().and_then(|ext| ext.to_str()) {
+            Some("md") => MAX_DOC_LINES,
+            Some("rs" | "py" | "sh" | "cs" | "mjs" | "yml" | "yaml") => MAX_LINES,
+            _ => continue,
+        };
 
         match count_lines(path) {
             Ok(line_count) => {
-                if line_count > MAX_LINES {
+                if line_count > limit {
                     let relative_path = path
                         .strip_prefix(&cwd)
                         .unwrap_or(path)
@@ -58,11 +62,12 @@ fn main() {
                     violations.push(Violation {
                         file: relative_path,
                         lines: line_count,
+                        limit,
                     });
                 }
             }
             Err(e) => {
-                eprintln!("Warning: Could not read {}: {}", path.display(), e);
+                panic!("Could not read {}: {}", path.display(), e);
             }
         }
     }
@@ -75,10 +80,10 @@ fn main() {
         for violation in &violations {
             println!(
                 "  {}: {} lines (exceeds {})",
-                violation.file, violation.lines, MAX_LINES
+                violation.file, violation.lines, violation.limit
             );
         }
-        println!("\nPlease refactor these files to be under {} lines\n", MAX_LINES);
+
         exit(1);
     }
 }
