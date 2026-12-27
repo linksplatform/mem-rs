@@ -54,16 +54,50 @@ with (
     python.rerun("a/b", run)
     print("Python partial response", post.call_args, flush=True)
 
+# An independent post-job failure can coexist with the expected diagnostic.
+missing = job | dict(id=5, runner_id=0)
+gate = dict(
+    name="Pipeline Status",
+    id=6,
+    runner_name="hosted",
+    steps=[
+        dict(name="Check all job results", conclusion="failure"),
+        dict(name="Post Run actions/checkout", conclusion="failure"),
+    ],
+    conclusion="failure",
+    check_run_url="runs/6",
+)
+print(
+    "Rust mixed gate",
+    rust.unacquired(
+        [missing, gate], {5: [msg], 6: ["macOS. GitHub could not provide a runner"]}
+    ),
+)
+print("Rust assigned ID", rust.unacquired([missing | dict(runner_id=42)], {5: [msg]}))
+with patch.object(
+    python, "annotation_messages", side_effect=[[msg], ["Failed jobs: test"], [msg]]
+):
+    print("Python mixed gate", python.allocation_failures("a/b", [missing, gate]))
+    print(
+        "Python assigned ID",
+        python.allocation_failures("a/b", [missing | dict(runner_id=42)]),
+        flush=True,
+    )
+
 subprocess.run(
     [
         "node",
         "--input-type=module",
         "-e",
         """
-import {listJobs} from './scripts/rerun-unacquired.mjs';
+import {isUnacquired, listJobs} from './scripts/rerun-unacquired.mjs';
 const batch = await listJobs(async () => ({total_count:2,jobs:[{id:5}]}),
   {repository:'a/b', runId:100, attempt:1});
 console.log("JS jobs returned from incomplete response", batch);
+console.log("JS assigned ID", isUnacquired({
+  runner_id:42, runner_name:"", steps:[], conclusion:"cancelled",
+  annotations:[{message:"The job was not acquired by Runner of type hosted even after multiple attempts"}]
+}));
 """,
     ],
     cwd=root / "js",
