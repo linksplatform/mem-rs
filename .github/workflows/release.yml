@@ -416,6 +416,8 @@ jobs:
     timeout-minutes: 15
     if: github.event_name != 'schedule' && needs.detect-changes.outputs.checks == 'true'
     name: Rust 1.101.0 library (${{ matrix.os }})
+    env:
+      CARGO_TERM_VERBOSE: ${{ vars.CI_VERBOSE == '1' && 'true' || 'false' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -433,13 +435,18 @@ jobs:
         with:
           toolchain: 1.101.0
 
-      - name: Check library feature configurations
+      - name: Check the library with default features
+        run: cargo +1.101.0 check --lib --locked
+
+      - name: Check the library with all features
+        run: cargo +1.101.0 check --lib --locked --all-features
+
+      - name: Check the native mapper
+        run: cargo +1.101.0 check --lib --locked --no-default-features
+
+      - name: Check mmap-rs with async support
         shell: bash
-        run: |
-          cargo +1.101.0 check --lib --locked
-          cargo +1.101.0 check --lib --locked --all-features
-          cargo +1.101.0 check --lib --locked --no-default-features
-          cargo +1.101.0 check --lib --locked --no-default-features --features mmap-rs,async
+        run: cargo +1.101.0 check --lib --locked --no-default-features --features mmap-rs,async
 
   # === TEST ===
   test:

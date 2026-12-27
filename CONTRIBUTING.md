@@ -303,6 +303,10 @@ the next main push without pending fragments checks both public artifacts and
 resumes the missing step at the existing version. Check public state before
 using `instant`, which requests a new version.
 
+For a slow compiler check, inspect the four feature steps separately. Set the
+repository variable `CI_VERBOSE=1` for Cargo command details in the MSRV matrix
+and API request paths in runner recovery. Remove it to restore normal logging.
+
 For a failed GitHub-hosted job, inspect check annotations and runner assignment.
 After merge, the default-branch recovery workflow retries isolated capacity
 failures twice. The pipeline stays red until required jobs succeed. For a
