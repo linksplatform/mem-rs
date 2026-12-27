@@ -126,6 +126,7 @@ pub mod capacity;
 pub mod file_array;
 pub mod file_mapped;
 pub mod map;
+pub mod paged;
 /// Core trait definitions, error types, and `MaybeUninit` helpers.
 pub mod raw_mem;
 pub mod raw_place;
@@ -151,6 +152,7 @@ pub use {
         FileMapped, FixedFile, Flusher, MappedFile, PeriodicSync, ReadOnlyFile, ViewGuard,
     },
     map::{DefaultMapper, Mapper, View},
+    paged::{DemandPagedMemory, DynamicMemory, StableVirtualMem},
     raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, raw_element, uninit},
     raw_place::RawPlace,
     resizable::Resizable,
