@@ -62,3 +62,7 @@ logs/
 # Temporary files
 tmp.file
 *.tmp
+
+# Fixture generator build outputs
+/examples/platform_memory_fixtures/bin/
+/examples/platform_memory_fixtures/obj/
