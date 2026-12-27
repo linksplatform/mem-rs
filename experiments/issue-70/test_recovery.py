@@ -1,5 +1,7 @@
 """Replay job records without issuing any GitHub writes."""
 
+import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -14,6 +16,31 @@ GATE = dict(name=recovery.GATE, conclusion="failure", runner_name="hosted", step
 
 
 class Recovery(unittest.TestCase):
+    def test_incident_annotations(self):
+        evidence = Path("dev/log/issues/70/pulls/71")
+        job = json.loads((evidence / "macos-job.json").read_text())
+        annotations = json.loads((evidence / "macos-annotations.json").read_text())
+        self.assertEqual(
+            recovery.classify([job], lambda _: annotations), ["Test (macos-26)"]
+        )
+        # The capacity notice alone is insufficient.
+        notices = [a for a in annotations if a["annotation_level"] == "notice"]
+        self.assertFalse(recovery.classify([job], lambda _: notices))
+
+    @patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request")
+    @patch("builtins.print")
+    def test_required_job_skip_fails_the_gate(self, _print):
+        needs = {
+            job: dict(result="success")
+            for job in recovery.required_jobs("pull_request", "", True)
+        }
+        needs["detect-changes"]["outputs"] = dict(checks="true")
+        self.assertEqual(recovery.status(needs, "unused", 1, 1), 0)
+        needs["build"]["result"] = "skipped"
+        self.assertEqual(recovery.status(needs, "unused", 1, 1), 1)
+        needs["detect-changes"]["outputs"] = dict(checks="false")
+        self.assertEqual(recovery.status(needs, "unused", 1, 1), 0)
+
     def test_only_confirmed_acquisition_failure(self):
         def classify(*jobs):
             return recovery.classify(jobs, lambda job: [NOTICE])
