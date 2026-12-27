@@ -80,6 +80,14 @@ class Configuration(unittest.TestCase):
         self.assertIn("uses: dtolnay/rust-toolchain@", audit)
         self.assertLess(audit.index("rust-toolchain@"), audit.index("cargo audit"))
 
+    def test_codeql_uses_python3_and_scans_beyond_the_compare_api_limit(self):
+        codeql = WORKFLOW.split("\n  codeql:")[1].split("\n  preflight:")[0]
+        self.assertIn('LGTM_PYTHON_SETUP_VERSION: "3"', codeql)
+        self.assertIn(
+            "CODEQL_EXTRACTOR_PYTHON_OPTION_PYTHON_EXECUTABLE_NAME: python3", codeql
+        )
+        self.assertIn('CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"', codeql)
+
     def test_codeql_traces_the_locked_fixture_build(self):
         codeql = WORKFLOW.split("\n  codeql:")[1].split("\n  preflight:")[0]
         self.assertIn("matrix.language == 'csharp' && 'manual'", codeql)

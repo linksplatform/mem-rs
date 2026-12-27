@@ -171,6 +171,11 @@ jobs:
       security-events: read
     env:
       CODEQL_ACTION_FILE_COVERAGE_ON_PRS: "true"
+      # Scan the full repository even if GitHub truncates a large PR comparison.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
+      # The extractor otherwise tries Python 2 and misidentifies its Python 3 fallback.
+      LGTM_PYTHON_SETUP_VERSION: "3"
+      CODEQL_EXTRACTOR_PYTHON_OPTION_PYTHON_EXECUTABLE_NAME: python3
       # Traced C# builds require a full database (github/codeql-action#4406).
       CODEQL_OVERLAY_DATABASE_MODE: ${{ matrix.language == 'csharp' && 'none' || '' }}
     needs: detect-changes
