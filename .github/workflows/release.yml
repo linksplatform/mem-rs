@@ -322,6 +322,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Review dependencies introduced by the pull request
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
       - name: Install audit tools
         uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
@@ -336,12 +343,13 @@ jobs:
 
       - name: Audit embedded rust-script manifests
         run: |
-          for script in scripts/*.rs experiments/*.rs; do
+          git ls-files -z 'scripts/*.rs' 'experiments/*.rs' > "$RUNNER_TEMP/scripts"
+          while IFS= read -r -d '' script; do
             grep -q '^//! \[dependencies\]' "$script" || continue
             project=$(rust-script --package "$script")
             cargo generate-lockfile --manifest-path "$project/Cargo.toml"
             cargo audit --file "$project/Cargo.lock" --deny warnings --no-fetch
-          done
+          done < "$RUNNER_TEMP/scripts"
 
   fixtures:
     needs: detect-changes

@@ -6,6 +6,7 @@ import tomllib
 import unittest
 import datetime as dt
 import sys
+import subprocess
 
 sys.path.insert(0, str(Path("scripts").resolve()))
 from check_dependabot import stuck
@@ -24,6 +25,34 @@ class Configuration(unittest.TestCase):
         self.assertTrue(
             stuck(pull | dict(body="Dependabot is rebasing this PR" * 3), now)
         )
+
+    def test_lockfile_inventory(self):
+        locks = subprocess.check_output(
+            [
+                "git",
+                "ls-files",
+                "*/Cargo.lock",
+                "Cargo.lock",
+                "*package-lock.json",
+                "*packages.lock.json",
+            ],
+            text=True,
+        )
+        self.assertEqual(
+            set(locks.splitlines()),
+            {
+                "Cargo.lock",
+                "examples/doublets_persistence/Cargo.lock",
+                "package-lock.json",
+                "examples/platform_memory_fixtures/packages.lock.json",
+            },
+            "Cover each new lockfile with a scheduled audit",
+        )
+        self.assertIn(
+            "cargo audit --file examples/doublets_persistence/Cargo.lock", WORKFLOW
+        )
+        self.assertIn("npm audit --package-lock-only --audit-level=", WORKFLOW)
+        self.assertIn("dotnet package list --vulnerable --include-transitive", WORKFLOW)
 
     def test_every_job_has_a_bound_and_a_gate(self):
         for workflow in Path(".github/workflows").glob("*.yml"):
