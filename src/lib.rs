@@ -2,7 +2,7 @@
 //!
 //! `platform-mem` provides a common [`RawMem`] API for contiguous memory.
 //! [`Alloc`], [`Global`], [`System`], [`FileMapped`],
-//! [`TempFile`], [`VirtualMem`] and [`ArrayMem`] (including its aliases)
+//! [`TempFile`], [`VirtualMem`], [`StableVirtualMem`], [`FixedFile`], [`Growth`] and [`ArrayMem`] (including its aliases)
 //! implement the trait and dereference to slices. Mutable borrows of
 //! [`RawMem`] and boxed or mutably borrowed `dyn` [`ErasedMem`] also
 //! implement [`RawMem`].
@@ -18,12 +18,19 @@
 //! | [`TempFile<T, M>`] | Memory-mapped temporary file | `TemporaryFileMappedResizableDirectMemory` |
 //! | [`VirtualMem<T, M>`] | Anonymous virtual memory pages | `VirtualResizableDirectMemory` (Memory#11) |
 //! | [`ArrayMem<T, S>`] | Fixed slots: [`InlineMem`], [`SliceMem`], [`VirtualArray`], boxed | `ArrayMemory`, non-resizable memory (Memory#48) |
+//! | [`ReadOnlyFile<T>`] | Exact immutable native mapping | `FileMappedResizableDirectMemory (read-only)` |
+//! | [`FixedFile<T>`] | Exact writable mapping | `FileMappedFixedDirectMemory` |
+//! | [`StableVirtualMem<T>`] | Bounded in-place growth | `VirtualResizableDirectMemory` |
+//! | [`DemandPagedMemory`] | Scoped byte access | `DemandPagedMemory` |
+//! | [`DynamicMemory`] | Zero-page reclamation and optional raw storage | `DynamicMemory` |
+//! | [`FunctionArray`] | Computed indexed values | `FunctionArrayMemory` |
+//! | [`Snapshot`] | Owned contiguous copy | `ArrayMemoryAsDirectMemoryAdapterGeneral` |
 //! | [`FileArray<T>`] | File accessed with positional reads and writes | `FileArrayMemory` |
 //! | [`Segmented<M, F>`] | Many memories, e.g. files on several drives | `DistributedDirectMemory` (Memory#21) |
 //! | [`Shared<M>`], [`WeakShared<M>`] | Shared access behind a reader-writer lock and weak handles to it | `SharedMemory` |
 //! | `AsyncMem<M>`, `AsyncFileMem<T, M>` | Access through a dedicated I/O thread | `AsyncMemory` (requires the `async` feature) |
 //!
-//! The memory-mapped backends take a [`Mapper`] `M` that chooses the mmap
+//! The pluggable backends take a [`Mapper`] `M` that chooses the mmap
 //! library: `map::Memmap2` (the default), `map::MmapRs` or the
 //! dependency-free [`map::Native`]; see [`map`].
 //!
