@@ -13,7 +13,7 @@ fn read_u64s(file: &mut fs::File, count: usize) -> std::io::Result<Vec<u64>> {
     let mut bytes = vec![0; count * 8];
     file.seek(SeekFrom::Start(0))?;
     file.read_exact(&mut bytes)?;
-    Ok(bytes.chunks_exact(8).map(|chunk| u64::from_ne_bytes(chunk.try_into().unwrap())).collect())
+    Ok(bytes.as_chunks::<8>().0.iter().copied().map(u64::from_ne_bytes).collect())
 }
 
 #[test]
