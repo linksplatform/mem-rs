@@ -318,9 +318,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep ARM macOS coverage on the separate macOS 15 runner pool while
-        # macos-latest (macOS 26 ARM) has hosted-runner capacity shortages.
-        os: [ubuntu-latest, macos-15, windows-latest]
+        # Use the current ARM image alongside the Intel MSRV job.
+        os: [ubuntu-latest, macos-26, windows-latest]
     steps:
       - uses: actions/checkout@v7.0.1
 
