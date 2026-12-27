@@ -127,7 +127,7 @@ fn main() -> Result<(), String> {
             &[],
             "tag_name",
             &tag,
-            |data| data["draft"] == false,
+            |data| data["draft"] == false && data["published_at"].is_string(),
         )?;
         println!(
             "{name} {version} on crates.io={published}, GitHub={released} (attempt {attempt})"

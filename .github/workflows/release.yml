@@ -193,13 +193,20 @@ jobs:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release_mode == 'instant')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Request a short-lived crates.io token when trusted publishing is configured
+        if: vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Verify token scope without sending a crate
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || (vars.CRATES_IO_TRUSTED_PUBLISHING != 'true' && (secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN)) || '' }}
         run: |
           if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
             echo "::error::Configure CARGO_REGISTRY_TOKEN or CARGO_TOKEN with publish access to platform-mem."
@@ -254,6 +261,9 @@ jobs:
           rust-script --test scripts/get-bump-type.rs
           rust-script --test scripts/collect-changelog.rs
           rust-script --test scripts/check-release-needed.rs
+          rust-script --test scripts/version-and-commit.rs
+          rust-script --test scripts/create-github-release.rs
+          rust-script --test scripts/publish-crate.rs
           rust-script --test scripts/create-changelog-fragment.rs
           rust-script experiments/test_changelog_regex.rs
 
@@ -532,6 +542,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -585,11 +596,15 @@ jobs:
         if: steps.check.outputs.should_release == 'true'
         run: cargo build --locked --release
 
+      - name: Request a short-lived crates.io token when trusted publishing is configured
+        if: steps.check.outputs.publish_crate == 'true' && vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Publish to Crates.io
         if: steps.check.outputs.publish_crate == 'true'
         id: publish-crate
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || (vars.CRATES_IO_TRUSTED_PUBLISHING != 'true' && (secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN)) || '' }}
         run: rust-script scripts/publish-crate.rs
 
       - name: Create GitHub Release
@@ -625,6 +640,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -651,10 +667,16 @@ jobs:
       - name: Configure git
         run: rust-script scripts/git-config.rs
 
+      - name: Honor the largest pending or requested bump
+        id: manual_bump
+        env:
+          REQUESTED: ${{ inputs.bump_type }}
+        run: rust-script scripts/get-bump-type.rs --default "$REQUESTED"
+
       - name: Version and commit
         id: version
         env:
-          BUMP_TYPE: ${{ github.event.inputs.bump_type }}
+          BUMP_TYPE: ${{ steps.manual_bump.outputs.bump_type }}
           DESCRIPTION: ${{ github.event.inputs.description }}
         run: rust-script scripts/version-and-commit.rs --bump-type "$BUMP_TYPE" --description "$DESCRIPTION"
 
@@ -662,11 +684,15 @@ jobs:
         if: steps.version.outputs.version_committed == 'true'
         run: cargo build --locked --release
 
+      - name: Request a short-lived crates.io token when trusted publishing is configured
+        if: steps.version.outputs.version_committed == 'true' && vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Publish to Crates.io
         if: steps.version.outputs.version_committed == 'true'
         id: publish-crate
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || (vars.CRATES_IO_TRUSTED_PUBLISHING != 'true' && (secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN)) || '' }}
         run: rust-script scripts/publish-crate.rs
 
       - name: Create GitHub Release

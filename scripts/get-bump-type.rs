@@ -103,7 +103,7 @@ fn parse_frontmatter(content: &str) -> Option<String> {
 
 fn determine_bump_type(changelog_dir: &str, default_bump: &str) -> (String, usize) {
     let files = changelog_files::list_fragments(Path::new(changelog_dir)).expect("List fragments");
-    let mut highest_priority: u8 = 0;
+    let mut highest_priority = bump_priority(default_bump);
     let mut highest_bump_type = default_bump.to_string();
 
     for file in &files {

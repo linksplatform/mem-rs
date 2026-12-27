@@ -11,6 +11,7 @@
 //! ```cargo
 //! [dependencies]
 //! regex = "1.13.2"
+//! toml = "1.2.3"
 //! time = "0.3.55"
 //! ```
 
@@ -21,6 +22,10 @@ use std::process::{Command, exit};
 use regex::Regex;
 use time::UtcDateTime;
 
+#[path = "release-tree.rs"]
+mod release_tree;
+#[path = "changelog-files.rs"]
+mod changelog_files;
 #[path = "changelog-entry.rs"]
 mod changelog_entry;
 #[path = "readme-version.rs"]
@@ -174,32 +179,15 @@ fn strip_frontmatter(content: &str) -> String {
 
 fn collect_changelog(changelog_dir: &str, changelog_file: &str, version: &str) -> Result<(), String> {
     let dir_path = Path::new(changelog_dir);
-    let entries = match fs::read_dir(dir_path) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("Could not read {changelog_dir}: {error}")),
-    };
-    let mut files: Vec<_> = entries
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("Could not list {changelog_dir}: {error}"))?
-        .into_iter()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension().is_some_and(|ext| ext == "md")
-                && path.file_name().is_some_and(|name| name != "README.md")
-        })
-        .collect();
-
+    let files = changelog_files::list_fragments(dir_path).map_err(|e| e.to_string())?;
     if files.is_empty() {
         return Ok(());
     }
 
-    files.sort();
-
     let fragments: Vec<String> = files
         .iter()
         .map(|path| {
-            fs::read_to_string(path)
+            changelog_files::read_file(path)
                 .map(|content| strip_frontmatter(&content))
                 .map_err(|error| format!("Could not read {}: {error}", path.display()))
         })
@@ -254,6 +242,7 @@ fn main() {
 
     assert!(exec_check("git", &["diff", "--cached", "--quiet"]), "Unexpected staged changes before release");
 
+    let validated = exec("git", &["rev-parse", "HEAD"]).expect("Read validated commit");
     // Configure git
     exec("git", &["config", "user.name", "github-actions[bot]"]).expect("Set git name");
     exec("git", &["config", "user.email", "github-actions[bot]@users.noreply.github.com"]).expect("Set git email");
@@ -351,6 +340,7 @@ fn main() {
     }
     println!("Committed version {}", new_version);
 
+    release_tree::verify(&validated, &rust_root, &new_version).expect("Check release commit");
     // Create tag
     let tag_msg = match &description {
         Some(desc) => format!("Release v{}\n\n{}", new_version, desc),
@@ -364,7 +354,7 @@ fn main() {
     println!("Created tag v{}", new_version);
 
     // The version commit and its matching tag must land together.
-    if let Err(e) = exec("git", &["push", "--atomic", "origin", "HEAD:refs/heads/main", &format!("refs/tags/v{new_version}")]) {
+    if let Err(e) = exec("git", &["push", "--atomic", "origin", "HEAD", &format!("refs/tags/v{new_version}")]) {
         eprintln!("::error::Release push rejected. Check branch rules or retry on the latest validated revision. {e}");
         exit(1);
     }
