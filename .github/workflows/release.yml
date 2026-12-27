@@ -1,6 +1,8 @@
 name: CI/CD Pipeline
 
 on:
+  schedule:
+    - cron: "17 6 * * 1"
   push:
     branches:
       - main
@@ -30,7 +32,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'audit' || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -44,7 +46,7 @@ jobs:
   detect-changes:
     name: Detect Changes
     runs-on: ubuntu-latest
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
     outputs:
       rs-changed: ${{ steps.changes.outputs.rs-changed }}
       toml-changed: ${{ steps.changes.outputs.toml-changed }}
@@ -52,15 +54,19 @@ jobs:
       workflow-changed: ${{ steps.changes.outputs.workflow-changed }}
       any-code-changed: ${{ steps.changes.outputs.any-code-changed }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Install rust-script
-        run: cargo install rust-script
+        uses: taiki-e/install-action@v2.91.10
+        with:
+          tool: rust-script@0.36.0
 
       - name: Detect changes
         id: changes
@@ -78,15 +84,19 @@ jobs:
     needs: [detect-changes]
     if: github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Install rust-script
-        run: cargo install rust-script
+        uses: taiki-e/install-action@v2.91.10
+        with:
+          tool: rust-script@0.36.0
 
       - name: Check for changelog fragments
         env:
@@ -100,15 +110,19 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Install rust-script
-        run: cargo install rust-script
+        uses: taiki-e/install-action@v2.91.10
+        with:
+          tool: rust-script@0.36.0
 
       - name: Check for manual version changes
         env:
@@ -135,18 +149,21 @@ jobs:
         needs.detect-changes.outputs.workflow-changed == 'true'
       )
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Install rust-script
-        run: cargo install rust-script
+        uses: taiki-e/install-action@v2.91.10
+        with:
+          tool: rust-script@0.36.0
 
       - name: Cache cargo registry
-        uses: actions/cache@v5
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -163,16 +180,27 @@ jobs:
         run: |
           rust-script scripts/check-docs.rs
           rust-script --test scripts/check-docs.rs
+          rust-script --test scripts/check-release-needed.rs
+          rust-script --test scripts/create-changelog-fragment.rs
+          rust-script experiments/test_changelog_regex.rs
 
       - name: Check Cargo workspace consumer warnings
         run: bash experiments/issue-60/check-workspace.sh
 
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version-file: pyproject.toml
+
       - name: Check release lockfile synchronization
         timeout-minutes: 5
-        run: python3 experiments/issue-57/test_release_lockfiles.py
+        run: |
+          python3 -Werror -m compileall -q experiments
+          python3 experiments/issue-57/test_release_lockfiles.py
 
       - name: Run Clippy
         run: |
+          cargo fmt --manifest-path examples/doublets_persistence/Cargo.toml --all -- --check
+          cargo clippy --locked --manifest-path examples/doublets_persistence/Cargo.toml --all-targets
           cargo clippy --locked --all-targets --all-features
           cargo clippy --locked --all-targets --no-default-features
           cargo clippy --locked --all-targets --no-default-features --features mmap-rs,async
@@ -194,12 +222,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
 
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@v2
+      - name: Install audit tools
+        uses: taiki-e/install-action@v2.91.10
         with:
-          tool: cargo-audit@0.23.0
+          tool: cargo-audit@0.23.0,rust-script@0.36.0
 
       # Audit every target and include dev dependencies. Informational findings
       # (including unsound/unmaintained packages) and yanked crates must fail.
@@ -208,9 +236,55 @@ jobs:
           cargo audit --file Cargo.lock --deny warnings
           cargo audit --file examples/doublets_persistence/Cargo.lock --deny warnings
 
+      - name: Audit embedded rust-script manifests
+        run: |
+          for script in scripts/*.rs experiments/*.rs; do
+            grep -q '^//! \[dependencies\]' "$script" || continue
+            project=$(rust-script --package "$script")
+            cargo generate-lockfile --manifest-path "$project/Cargo.toml"
+            cargo audit --file "$project/Cargo.lock" --deny warnings --no-fetch
+          done
+
+  fixtures:
+    name: Verify experiments and C# fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Check version parsing and audit npm lockfile
+        run: |
+          npm install --global "$(node -p "require('./package.json').packageManager")"
+          npm ci
+          npm run lint
+          npm test
+          npm audit
+
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: examples/platform_memory_fixtures/global.json
+
+      - name: Verify locked NuGet graph and fixture bytes
+        working-directory: examples/platform_memory_fixtures
+        run: |
+          dotnet restore --locked-mode -warnaserror
+          dotnet build --no-restore -warnaserror
+          dotnet format --no-restore --verify-no-changes
+          dotnet package list --vulnerable --include-transitive --no-restore
+          dotnet run --no-build -- "$RUNNER_TEMP/fixtures"
+          for fixture in ../../tests/fixtures/platform-memory/*.bin; do
+            cmp "$fixture" "$RUNNER_TEMP/fixtures/$(basename "$fixture")"
+          done
+
   # === MINIMUM SUPPORTED RUST VERSION ===
   msrv:
-    name: Rust 1.85 library (${{ matrix.os }})
+    if: github.event_name != 'schedule'
+    name: Rust 1.101.0 library (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -219,18 +293,20 @@ jobs:
         # macOS test job. Both architectures remain covered by the workflow.
         os: [ubuntu-latest, macos-26-intel, windows-latest]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
 
-      - name: Setup Rust 1.85
-        uses: dtolnay/rust-toolchain@1.85.0
+      - name: Setup Rust 1.101.0
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: 1.101.0
 
       - name: Check library feature configurations
         shell: bash
         run: |
-          cargo +1.85.0 check --lib --locked
-          cargo +1.85.0 check --lib --locked --all-features
-          cargo +1.85.0 check --lib --locked --no-default-features
-          cargo +1.85.0 check --lib --locked --no-default-features --features mmap-rs,async
+          cargo +1.101.0 check --lib --locked
+          cargo +1.101.0 check --lib --locked --all-features
+          cargo +1.101.0 check --lib --locked --no-default-features
+          cargo +1.101.0 check --lib --locked --no-default-features --features mmap-rs,async
 
   # === TEST ===
   test:
@@ -238,7 +314,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: [detect-changes, changelog]
     # Run if: push event, OR changelog succeeded, OR changelog was skipped (docs-only PR)
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changelog.result == 'success' || needs.changelog.result == 'skipped')
+    if: always() && github.event_name != 'schedule' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changelog.result == 'success' || needs.changelog.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -246,13 +322,15 @@ jobs:
         # macos-latest (macOS 26 ARM) has hosted-runner capacity shortages.
         os: [ubuntu-latest, macos-15, windows-latest]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Cache cargo registry
-        uses: actions/cache@v5
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -292,16 +370,18 @@ jobs:
   build:
     name: Build Package
     runs-on: ubuntu-latest
-    needs: [lint, msrv, test, audit]
-    if: always() && !cancelled() && needs.lint.result == 'success' && needs.msrv.result == 'success' && needs.test.result == 'success' && needs.audit.result == 'success'
+    needs: [lint, msrv, test, audit, fixtures]
+    if: always() && !cancelled() && needs.lint.result == 'success' && needs.msrv.result == 'success' && needs.test.result == 'success' && needs.audit.result == 'success' && needs.fixtures.result == 'success'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Cache cargo registry
-        uses: actions/cache@v5
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -331,16 +411,20 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Install rust-script
-        run: cargo install rust-script
+        uses: taiki-e/install-action@v2.91.10
+        with:
+          tool: rust-script@0.36.0
 
       - name: Configure git
         run: rust-script scripts/git-config.rs
@@ -403,16 +487,20 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Install rust-script
-        run: cargo install rust-script
+        uses: taiki-e/install-action@v2.91.10
+        with:
+          tool: rust-script@0.36.0
 
       - name: Configure git
         run: rust-script scripts/git-config.rs
@@ -454,18 +542,20 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: main
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Build documentation
         run: cargo doc --locked --no-deps
 
       - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: target/doc
@@ -481,15 +571,19 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Install rust-script
-        run: cargo install rust-script
+        uses: taiki-e/install-action@v2.91.10
+        with:
+          tool: rust-script@0.36.0
 
       - name: Create changelog fragment
         env:
@@ -498,7 +592,7 @@ jobs:
         run: rust-script scripts/create-changelog-fragment.rs --bump-type "$BUMP_TYPE" --description "$DESCRIPTION"
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@v8.1.4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: 'chore: add changelog for manual ${{ github.event.inputs.bump_type }} release'
