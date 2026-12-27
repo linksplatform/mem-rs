@@ -1,0 +1,29 @@
+"""Regression checks for issue 70. Run from the repository root."""
+
+from pathlib import Path
+import re
+import tomllib
+import unittest
+
+WORKFLOW = Path(".github/workflows/release.yml").read_text()
+
+
+class Configuration(unittest.TestCase):
+    def test_python_supports_dependabot_image(self):
+        project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+        # The graph updater checks a concrete patch, despite reporting 3.15.*.
+        self.assertEqual(project["requires-python"], ">=3.15")
+        self.assertRegex(Path(".python-version").read_text().strip(), r"^3\.15\.\d+$")
+        self.assertNotIn("python-version-file: pyproject.toml", WORKFLOW)
+
+    def test_explicit_rust_toolchain_and_distinct_caches(self):
+        channel = tomllib.loads(Path("rust-toolchain.toml").read_text())["toolchain"]["channel"]
+        versions = re.findall(r"^ +toolchain: (.*)$", WORKFLOW, re.M)
+        self.assertTrue(versions)
+        self.assertEqual(set(versions), {channel})
+        keys = re.findall(r"^ +key: (.*)$", WORKFLOW, re.M)
+        self.assertEqual(len(set(keys)), len(keys))
+
+
+if __name__ == "__main__":
+    unittest.main()

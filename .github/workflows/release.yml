@@ -37,6 +37,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
   RUSTFLAGS: -Dwarnings
   # Support both CARGO_REGISTRY_TOKEN (cargo's native env var) and CARGO_TOKEN (for backwards compatibility)
   CARGO_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
@@ -61,7 +64,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install rust-script
         uses: taiki-e/install-action@v2.91.10
@@ -91,7 +94,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install rust-script
         uses: taiki-e/install-action@v2.91.10
@@ -117,7 +120,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install rust-script
         uses: taiki-e/install-action@v2.91.10
@@ -154,7 +157,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
           components: rustfmt, clippy
 
       - name: Install rust-script
@@ -169,9 +172,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -189,7 +192,7 @@ jobs:
 
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version-file: pyproject.toml
+          python-version-file: .python-version
 
       - name: Check release lockfile synchronization
         timeout-minutes: 5
@@ -256,7 +259,7 @@ jobs:
 
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version-file: pyproject.toml
+          python-version-file: .python-version
 
       - name: Audit Python project dependencies
         run: |
@@ -337,7 +340,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Cache cargo registry
         uses: actions/cache@v6.1.0
@@ -346,9 +349,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-
 
       - name: Run tests
         run: cargo test --locked --all-features --verbose
@@ -388,7 +391,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Cache cargo registry
         uses: actions/cache@v6.1.0
@@ -397,9 +400,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-build-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-build-
+            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-build-
 
       - name: Build release
         run: cargo build --locked --release --verbose
@@ -429,7 +432,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install rust-script
         uses: taiki-e/install-action@v2.91.10
@@ -505,7 +508,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install rust-script
         uses: taiki-e/install-action@v2.91.10
@@ -559,7 +562,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Build documentation
         run: cargo doc --locked --no-deps
@@ -588,7 +591,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install rust-script
         uses: taiki-e/install-action@v2.91.10
