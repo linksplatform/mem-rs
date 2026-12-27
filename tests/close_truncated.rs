@@ -252,3 +252,20 @@ fn close_truncated_drops_elements_once() -> Result<()> {
     assert_eq!(observer.metadata()?.len(), (3 * size_of::<CountDrop>()) as u64);
     Ok(())
 }
+
+#[test]
+fn periodic_sync_propagates_mapper_failure() -> Result<()> {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    let mut mem = FileMapped::<u8, ObservedMapper<true>>::with_mapper(tempfile::tempfile()?)?;
+    mem.grow_filled(1, 42)?;
+    let worker = mem.flusher().periodic_sync(Duration::from_millis(1))?;
+    let start = Instant::now();
+    while !worker.is_finished() && start.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(worker.stop().unwrap_err().to_string(), "injected flush failure");
+    Ok(())
+}
