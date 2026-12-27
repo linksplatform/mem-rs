@@ -2,9 +2,6 @@
 //!
 use std::time::Duration;
 
-// Keep rust-script from wrapping this shared module as an expression.
-#[cfg(test)]
-fn main() {}
 
 #[derive(Debug)]
 pub enum Failure {

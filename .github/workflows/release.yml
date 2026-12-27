@@ -7,19 +7,21 @@ on:
     branches:
       - main
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       release_mode:
         description: 'Manual release mode'
         required: true
         type: choice
-        default: 'instant'
+        default: 'checks'
         options:
+          - checks
           - instant
           - changelog-pr
       bump_type:
         description: 'Version bump type'
+        default: patch
         required: true
         type: choice
         options:
@@ -31,9 +33,13 @@ on:
         required: false
         type: string
 
+permissions:
+  contents: read
+
+# Never cancel a ready-for-review validation or a writer.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'audit' || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ (github.event.action == 'synchronize' && github.event.pull_request.draft && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' && github.event.pull_request.draft == true }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -41,132 +47,143 @@ env:
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
   RUSTFLAGS: -Dwarnings
-  # Support both CARGO_REGISTRY_TOKEN (cargo's native env var) and CARGO_TOKEN (for backwards compatibility)
-  CARGO_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
+  CARGO_NET_RETRY: '5'
 
 jobs:
-  # === DETECT CHANGES - determines which jobs should run ===
   detect-changes:
-    name: Detect Changes
-    runs-on: ubuntu-latest
-    if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
+    name: Validate merge and plan checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
-      rs-changed: ${{ steps.changes.outputs.rs-changed }}
-      toml-changed: ${{ steps.changes.outputs.toml-changed }}
-      docs-changed: ${{ steps.changes.outputs.docs-changed }}
-      workflow-changed: ${{ steps.changes.outputs.workflow-changed }}
-      any-code-changed: ${{ steps.changes.outputs.any-code-changed }}
+      checks: ${{ steps.changes.outputs.checks }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+      - name: Require the merge preview to contain the current base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ $(git rev-parse HEAD^1) != "$BASE" || $(git rev-parse HEAD^2) != "$HEAD_SHA" ||
+                $(git rev-parse "origin/$GITHUB_BASE_REF") != "$BASE" ]]; then
+            echo "::error::The merge preview is stale. Update the pull request branch and run checks again."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
-      - name: Install rust-script
-        uses: taiki-e/install-action@v2.91.10
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: rust-script@0.36.0
+
+      - name: Scan tracked worktree for secrets
+        run: |
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir --redact --no-banner .
 
       - name: Detect changes
         id: changes
         env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: rust-script scripts/detect-code-changes.rs
 
-  # === CHANGELOG CHECK - only runs on PRs with code changes ===
-  # Docs-only PRs (./docs folder, markdown files) don't require changelog fragments
-  changelog:
-    name: Changelog Fragment Check
-    runs-on: ubuntu-latest
-    needs: [detect-changes]
-    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true'
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: 1.101.0
-
-      - name: Install rust-script
-        uses: taiki-e/install-action@v2.91.10
-        with:
-          tool: rust-script@0.36.0
-
-      - name: Check for changelog fragments
+      - name: Check new changelog fragments and package versions
+        if: github.event_name == 'pull_request'
         env:
-          GITHUB_BASE_REF: ${{ github.base_ref }}
-        run: rust-script scripts/check-changelog-fragment.rs
+          GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          rust-script scripts/check-changelog-fragment.rs
+          rust-script scripts/check-version-modification.rs
 
-  # === VERSION CHECK - prevents manual version modification in PRs ===
-  # This ensures versions are only modified by the automated release pipeline
-  version-check:
-    name: Version Modification Check
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+      - name: Validate manual release target
+        if: github.event_name == 'workflow_dispatch' && inputs.release_mode != 'checks' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Select main for a release or choose checks for another branch."
+          exit 1
+
+  workflow-lint:
+    name: Workflow and script checks
+    needs: detect-changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+          persist-credentials: false
+      # Bundles shellcheck and pyflakes for inline scripts.
+      - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # v1.7.12
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
-          toolchain: 1.101.0
-
-      - name: Install rust-script
-        uses: taiki-e/install-action@v2.91.10
+          inputs: .
+          advanced-security: false
+          annotations: true
+          min-confidence: medium
+          version: 1.33.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          tool: rust-script@0.36.0
+          python-version-file: .python-version
+      - name: Exercise CI guards and lint Python
+        run: |
+          python3 -m pip install ruff==0.17.8
+          ruff check --select E4,E7,E9,F scripts experiments
+          ruff format --check scripts experiments/issue-70
+          python3 -Werror -m unittest discover -s experiments/issue-70 -v
+          shellcheck experiments/issue-60/check-workspace.sh
 
-      - name: Check for manual version changes
+  preflight:
+    name: Check crates.io publish credentials
+    needs: detect-changes
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release_mode == 'instant')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify token scope without sending a crate
         env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          GITHUB_HEAD_REF: ${{ github.head_ref }}
-          GITHUB_BASE_REF: ${{ github.base_ref }}
-        run: rust-script scripts/check-version-modification.rs
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
+        run: |
+          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo "::error::Configure CARGO_REGISTRY_TOKEN or CARGO_TOKEN with publish access to platform-mem."
+            exit 1
+          fi
+          node scripts/crates-publish-preflight.mjs platform-mem
 
   # === LINT AND FORMAT CHECK ===
   lint:
     name: Lint and Format Check
-    runs-on: ubuntu-latest
-    needs: [detect-changes]
-    # Note: always() is required because detect-changes is skipped on workflow_dispatch,
-    # and without always(), this job would also be skipped even though its condition includes workflow_dispatch.
-    # See: https://github.com/actions/runner/issues/491
-    if: |
-      always() && !cancelled() && (
-        github.event_name == 'push' ||
-        github.event_name == 'workflow_dispatch' ||
-        needs.detect-changes.outputs.rs-changed == 'true' ||
-        needs.detect-changes.outputs.toml-changed == 'true' ||
-        needs.detect-changes.outputs.docs-changed == 'true' ||
-        needs.detect-changes.outputs.workflow-changed == 'true'
-      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: detect-changes
+    if: github.event_name != 'schedule'
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
           components: rustfmt, clippy
 
       - name: Install rust-script
-        uses: taiki-e/install-action@v2.91.10
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: rust-script@0.36.0
 
       - name: Cache cargo registry
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -183,6 +200,11 @@ jobs:
         run: |
           rust-script scripts/check-docs.rs
           rust-script --test scripts/check-docs.rs
+          rust-script --test scripts/check-version-modification.rs
+          rust-script --test scripts/check-changelog-fragment.rs
+          rust-script --test scripts/detect-code-changes.rs
+          rust-script --test scripts/get-bump-type.rs
+          rust-script --test scripts/collect-changelog.rs
           rust-script --test scripts/check-release-needed.rs
           rust-script --test scripts/create-changelog-fragment.rs
           rust-script experiments/test_changelog_regex.rs
@@ -190,7 +212,7 @@ jobs:
       - name: Check Cargo workspace consumer warnings
         run: bash experiments/issue-60/check-workspace.sh
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
 
@@ -223,14 +245,18 @@ jobs:
 
   # === LOCKFILE AUDIT - required before building or releasing ===
   audit:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.checks == 'true'
     name: Audit locked dependencies
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install audit tools
-        uses: taiki-e/install-action@v2.91.10
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-audit@0.23.0,rust-script@0.36.0
 
@@ -251,13 +277,17 @@ jobs:
           done
 
   fixtures:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.checks == 'true'
     name: Verify experiments and C# fixtures
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
 
@@ -266,20 +296,24 @@ jobs:
           python3 -m pip install pip-audit==2.10.1
           pip-audit .
 
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
           package-manager-cache: false
 
       - name: Check version parsing and audit npm lockfile
         run: |
-          npm install --global "$(node -p "require('./package.json').packageManager")"
+          manager=$(node -p "require('./package.json').packageManager")
+          [[ "$manager" =~ ^npm@[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --global "$manager" # zizmor: ignore[adhoc-packages] -- exact bootstrap version checked above
+          test "npm@$(npm --version)" = "$manager"
           npm ci
           npm run lint
           npm test
-          npm audit --package-lock-only
+          node --test experiments/issue-70/*.test.mjs
+          npm audit --package-lock-only --audit-level=low
 
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: examples/platform_memory_fixtures/global.json
 
@@ -289,7 +323,9 @@ jobs:
           dotnet restore --locked-mode -warnaserror
           dotnet build --no-restore -warnaserror
           dotnet format --no-restore --verify-no-changes
-          dotnet package list --vulnerable --include-transitive --no-restore
+          dotnet package list --vulnerable --include-transitive --no-restore --format json > "$RUNNER_TEMP/nuget.json"
+          jq -e '.projects | length > 0' "$RUNNER_TEMP/nuget.json"
+          jq -e '[.. | objects | .vulnerabilities? // [] | .[]] | length == 0' "$RUNNER_TEMP/nuget.json"
           dotnet run --no-build -- "$RUNNER_TEMP/fixtures"
           for fixture in ../../tests/fixtures/platform-memory/*.bin; do
             cmp "$fixture" "$RUNNER_TEMP/fixtures/$(basename "$fixture")"
@@ -297,7 +333,9 @@ jobs:
 
   # === MINIMUM SUPPORTED RUST VERSION ===
   msrv:
-    if: github.event_name != 'schedule'
+    needs: detect-changes
+    timeout-minutes: 15
+    if: github.event_name != 'schedule' && needs.detect-changes.outputs.checks == 'true'
     name: Rust 1.101.0 library (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -305,12 +343,14 @@ jobs:
       matrix:
         # Use the Intel pool for MSRV to avoid contention with the full ARM
         # macOS test job. Both architectures remain covered by the workflow.
-        os: [ubuntu-latest, macos-26-intel, windows-latest]
+        os: [ubuntu-24.04, macos-26-intel, windows-2025]
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Rust 1.101.0
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
@@ -326,24 +366,26 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    needs: [detect-changes, changelog]
-    # Run if: push event, OR changelog succeeded, OR changelog was skipped (docs-only PR)
-    if: always() && github.event_name != 'schedule' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changelog.result == 'success' || needs.changelog.result == 'skipped')
+    needs: detect-changes
+    timeout-minutes: 30
+    if: github.event_name != 'schedule' && needs.detect-changes.outputs.checks == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # Use the current ARM image alongside the Intel MSRV job.
-        os: [ubuntu-latest, macos-26, windows-latest]
+        # Draft commits exercise Linux. Ready PRs, pushes and dispatches run the full matrix.
+        os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025"]') }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
       - name: Cache cargo registry
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -354,16 +396,16 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-
 
       - name: Run tests
-        run: cargo test --locked --all-features --verbose
+        run: cargo test --locked --all-features
 
       - name: Run tests without optional features (native mapper)
-        run: cargo test --locked --no-default-features --verbose
+        run: cargo test --locked --no-default-features
 
       - name: Run tests with only the mmap-rs mapper
-        run: cargo test --locked --no-default-features --features mmap-rs,async --verbose
+        run: cargo test --locked --no-default-features --features mmap-rs,async
 
       - name: Run doc tests
-        run: cargo test --locked --doc --verbose
+        run: cargo test --locked --doc
 
       - name: Check doublets example uses local platform-mem
         shell: bash
@@ -382,19 +424,25 @@ jobs:
   # === BUILD ===
   build:
     name: Build Package
-    runs-on: ubuntu-latest
-    needs: [lint, msrv, test, audit, fixtures]
-    if: always() && !cancelled() && needs.lint.result == 'success' && needs.msrv.result == 'success' && needs.test.result == 'success' && needs.audit.result == 'success' && needs.fixtures.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [lint, msrv, test, audit, fixtures, workflow-lint, preflight]
+    if: >-
+      !cancelled() && needs.workflow-lint.result == 'success' &&
+      (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') &&
+      needs.lint.result == 'success' && needs.msrv.result == 'success' && needs.test.result == 'success' && needs.audit.result == 'success' && needs.fixtures.result == 'success'
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
       - name: Cache cargo registry
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -405,37 +453,46 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-1.101.0-cargo-build-
 
       - name: Build release
-        run: cargo build --locked --release --verbose
+        run: cargo build --locked --release
 
       - name: Check package
-        run: cargo package --locked --list
+        run: |
+          cargo package --locked --no-verify
+          archive=$(find target/package -maxdepth 1 -name '*.crate' -print -quit)
+          test -n "$archive"
+          test "$(stat -c %s "$archive")" -lt 10485760
+          tar -tzf "$archive"
 
   # === AUTO RELEASE ===
   # Automatic release on push to main using changelog fragments
   auto-release:
+    timeout-minutes: 30
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
     name: Auto Release
-    needs: [lint, test, build]
+    needs: [preflight, build]
     if: |
-      always() && !cancelled() &&
+      !cancelled() &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      needs.build.result == 'success'
-    runs-on: ubuntu-latest
+      needs.preflight.result == 'success' && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true # zizmor: ignore[artipacked] -- release commit and tag use this credential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
       - name: Install rust-script
-        uses: taiki-e/install-action@v2.91.10
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: rust-script@0.36.0
 
@@ -453,11 +510,12 @@ jobs:
         run: rust-script scripts/check-release-needed.rs
 
       - name: Collect changelog and bump version
+        env:
+          BUMP_TYPE: ${{ steps.bump_type.outputs.bump_type }}
         id: version
         if: steps.check.outputs.should_release == 'true' && steps.check.outputs.skip_bump != 'true'
         run: |
-          rust-script scripts/version-and-commit.rs \
-            --bump-type "${{ steps.bump_type.outputs.bump_type }}"
+          rust-script scripts/version-and-commit.rs --bump-type "$BUMP_TYPE"
 
       - name: Get current version
         id: current_version
@@ -469,49 +527,52 @@ jobs:
         run: cargo build --locked --release
 
       - name: Publish to Crates.io
-        if: steps.check.outputs.should_release == 'true'
+        if: steps.check.outputs.publish_crate == 'true'
         id: publish-crate
         env:
-          CARGO_TOKEN: ${{ secrets.CARGO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
         run: rust-script scripts/publish-crate.rs
 
       - name: Create GitHub Release
         if: steps.check.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Use new_version from version-and-commit when available (tag-checked), else fall back to Cargo.toml version
-          RELEASE_VERSION="${{ steps.version.outputs.new_version }}"
-          if [ -z "$RELEASE_VERSION" ]; then
-            RELEASE_VERSION="${{ steps.current_version.outputs.version }}"
-          fi
-          rust-script scripts/create-github-release.rs --release-version "$RELEASE_VERSION" --repository "${{ github.repository }}"
+          VERSION: ${{ steps.current_version.outputs.version }}
+        run: rust-script scripts/create-github-release.rs --release-version "$VERSION" --repository "$GITHUB_REPOSITORY"
+
+      - name: Verify public crate and release
+        if: steps.check.outputs.should_release == 'true'
+        run: rust-script scripts/check-release-needed.rs --verify
 
   # === MANUAL INSTANT RELEASE ===
   manual-release:
+    timeout-minutes: 30
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
     name: Instant Release
-    needs: [lint, test, build]
+    needs: [preflight, build]
     if: |
-      always() && !cancelled() &&
+      !cancelled() &&
       github.event_name == 'workflow_dispatch' &&
       github.event.inputs.release_mode == 'instant' &&
-      needs.build.result == 'success'
-    runs-on: ubuntu-latest
+      needs.preflight.result == 'success' && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true # zizmor: ignore[artipacked] -- release commit and tag use this credential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
       - name: Install rust-script
-        uses: taiki-e/install-action@v2.91.10
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: rust-script@0.36.0
 
@@ -526,41 +587,50 @@ jobs:
         run: rust-script scripts/version-and-commit.rs --bump-type "$BUMP_TYPE" --description "$DESCRIPTION"
 
       - name: Build release
-        if: steps.version.outputs.version_committed == 'true' || steps.version.outputs.already_released == 'true'
+        if: steps.version.outputs.version_committed == 'true'
         run: cargo build --locked --release
 
       - name: Publish to Crates.io
-        if: steps.version.outputs.version_committed == 'true' || steps.version.outputs.already_released == 'true'
+        if: steps.version.outputs.version_committed == 'true'
         id: publish-crate
         env:
-          CARGO_TOKEN: ${{ secrets.CARGO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN }}
         run: rust-script scripts/publish-crate.rs
 
       - name: Create GitHub Release
-        if: steps.version.outputs.version_committed == 'true' || steps.version.outputs.already_released == 'true'
+        if: steps.version.outputs.version_committed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: rust-script scripts/create-github-release.rs --release-version "${{ steps.version.outputs.new_version }}" --repository "${{ github.repository }}"
+          VERSION: ${{ steps.version.outputs.new_version }}
+        run: rust-script scripts/create-github-release.rs --release-version "$VERSION" --repository "$GITHUB_REPOSITORY"
+
+      - name: Verify public crate and release
+        run: rust-script scripts/check-release-needed.rs --verify
 
   # === DEPLOY DOCUMENTATION ===
   deploy-docs:
+    timeout-minutes: 30
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
     name: Deploy Rust Documentation
     needs: [auto-release, manual-release]
     if: |
-      always() && !cancelled() && (
+      !cancelled() && (
         needs.auto-release.result == 'success' ||
         needs.manual-release.result == 'success'
       )
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: main
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
@@ -568,7 +638,7 @@ jobs:
         run: cargo doc --locked --no-deps
 
       - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v4.1.0
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: target/doc
@@ -577,24 +647,30 @@ jobs:
 
   # === MANUAL CHANGELOG PR ===
   changelog-pr:
+    timeout-minutes: 30
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
     name: Create Changelog PR
+    needs: build
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_mode == 'changelog-pr'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.101.0
 
       - name: Install rust-script
-        uses: taiki-e/install-action@v2.91.10
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: rust-script@0.36.0
 
@@ -605,7 +681,7 @@ jobs:
         run: rust-script scripts/create-changelog-fragment.rs --bump-type "$BUMP_TYPE" --description "$DESCRIPTION"
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v8.1.4
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: 'chore: add changelog for manual ${{ github.event.inputs.bump_type }} release'
@@ -626,3 +702,26 @@ jobs:
             1. Review the changelog fragment in this PR
             2. Merge this PR to main
             3. The automated release workflow will publish to crates.io and create a GitHub release
+
+  pipeline-status:
+    name: Pipeline Status
+    if: ${{ !cancelled() }}
+    needs: [detect-changes, workflow-lint, preflight, lint, audit, fixtures, msrv, test, build, auto-release, manual-release, deploy-docs, changelog-pr]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check all job results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_VERBOSE: ${{ vars.CI_VERBOSE }}
+        run: python3 scripts/runner_recovery.py status
