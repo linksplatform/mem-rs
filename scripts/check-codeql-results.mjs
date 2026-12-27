@@ -39,6 +39,14 @@ function hasMessage(item) {
   return typeof item?.message?.text === 'string' || typeof item?.message?.markdown === 'string';
 }
 
+// github/codeql#23537. This internal counter can lack both a level and a
+// number in SARIF. Never reinterpret explicit warnings or any actual result.
+function isRustCount(field, item) {
+  return field === 'toolExecutionNotifications' && !Object.hasOwn(item, 'level') &&
+    item.descriptor?.id === 'rust/diagnostics/type-inference-consistency-counts' &&
+    item.message.text === 'Non-unique certain type information';
+}
+
 // SARIF defaults an omitted notification level to warning. Even an otherwise
 // successful invocation can contain extraction/configuration diagnostics.
 function invocationDiagnostics(invocation, context, problems) {
@@ -52,6 +60,10 @@ function invocationDiagnostics(invocation, context, problems) {
       if (!hasMessage(notification) ||
           (Object.hasOwn(notification, 'level') && !['error', 'warning', 'note', 'none'].includes(notification.level))) {
         problems.push(`Malformed SARIF notification: ${context}, ${field}, item ${index + 1}`);
+        continue;
+      }
+      if (isRustCount(field, notification)) {
+        console.log('CodeQL internal Rust type-inference counter reported without a level (github/codeql#23537)');
         continue;
       }
       const level = notification.level ?? 'warning';

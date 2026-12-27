@@ -58,6 +58,12 @@ test('SARIF invocation diagnostics gate extraction even with no findings', { tim
       writeFileSync(join(dir, 'analysis.sarif'), JSON.stringify(sarif({ ...run(), invocations })));
       return spawnSync(process.execPath, [cli.pathname, dir, logs], { encoding: 'utf8', timeout: 5000 });
     };
+    const count = { descriptor: { id: 'rust/diagnostics/type-inference-consistency-counts' },
+      message: { text: 'Non-unique certain type information' } };
+    for (const level of [undefined, 'warning', 'error']) {
+      const result = check([{ executionSuccessful: true, toolExecutionNotifications: [{ ...count, level }] }]);
+      assert.equal(result.status, level === undefined ? 0 : 1, result.stderr);
+    }
     for (const field of ['toolExecutionNotifications', 'toolConfigurationNotifications']) {
       const diagnostic = { descriptor: { id: 'extract/failure' }, message: { text: 'Extraction failed' },
         locations: [{ physicalLocation: { artifactLocation: { uri: 'src/lib.rs' }, region: { startLine: 42 } } }] };

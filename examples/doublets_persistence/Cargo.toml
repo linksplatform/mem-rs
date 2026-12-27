@@ -6,6 +6,7 @@ rust-version = "1.101.0"
 publish = false
 
 [workspace]
+members = ["platform-mem-compat"]
 
 [dependencies]
 doublets = "=0.21.0"

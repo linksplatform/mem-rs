@@ -489,6 +489,7 @@ jobs:
       - name: Check doublets example uses local platform-mem
         shell: bash
         run: |
+          cargo metadata --locked --no-deps --format-version 1 --manifest-path examples/doublets_persistence/platform-mem-compat/Cargo.toml > /dev/null
           tree=$(cargo tree --locked --manifest-path examples/doublets_persistence/Cargo.toml -p doublets --prefix none)
           echo "$tree"
           if ! grep -qE '^platform-mem v[^ ]+ \(.*platform-mem-compat\)$' <<< "$tree" ||
