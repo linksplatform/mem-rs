@@ -22,7 +22,7 @@ class Configuration(unittest.TestCase):
         self.assertTrue(versions)
         self.assertEqual(set(versions), {channel})
         keys = re.findall(r"^ +key: (.*)$", WORKFLOW, re.M)
-        self.assertEqual(len(set(keys)), len(keys))
+        self.assertTrue(all("${{ github.job }}" in key for key in keys))
 
 
 if __name__ == "__main__":
