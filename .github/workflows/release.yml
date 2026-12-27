@@ -164,6 +164,9 @@ jobs:
           rust-script scripts/check-docs.rs
           rust-script --test scripts/check-docs.rs
 
+      - name: Check Cargo workspace consumer warnings
+        run: bash experiments/issue-60/check-workspace.sh
+
       - name: Check release lockfile synchronization
         timeout-minutes: 5
         run: python3 experiments/issue-57/test_release_lockfiles.py
