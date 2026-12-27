@@ -59,7 +59,7 @@ fn checked_demand_access_keeps_edits_and_address() -> Result<()> {
     assert!(mem.access(page, 2, |_| -> Result<()> { panic!() }).is_err());
     assert!(mem.access(usize::MAX, 2, |_| -> Result<()> { panic!() }).is_err());
     mem.access(page + 1, 0, |b| {
-        assert!(b.is_empty());
+        assert_eq!(b, []);
         Ok(())
     })
 }

@@ -2,7 +2,9 @@
 use crate::{Error, FileArray, RawMem, Result, Segmented, capacity};
 use std::{fmt, io, ops::Deref};
 
-/// A finite index space backed by callbacks. Repeated reads always call
+/// A finite index space backed by callbacks.
+///
+/// Repeated reads always call
 /// the reader. Retaining writes, for example in a sparse map, is up to the
 /// callbacks. Storage overhead is independent of the element count.
 #[doc(alias = "FunctionArrayMemory")]

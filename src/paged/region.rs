@@ -16,7 +16,7 @@ unsafe impl Sync for Region {}
 
 pub(super) fn rounded(bytes: usize) -> Result<usize> {
     capacity::round_up(bytes, capacity::page_size())
-        .filter(|&len| len <= isize::MAX as usize)
+        .filter(|&len| isize::try_from(len).is_ok())
         .ok_or(CapacityOverflow)
 }
 

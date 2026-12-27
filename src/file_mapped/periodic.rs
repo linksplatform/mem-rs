@@ -20,7 +20,7 @@ impl<V: View + 'static> Flusher<V> {
         let (cancel, receiver) = mpsc::channel();
         let flusher = self.clone();
         let worker = thread::Builder::new().name("platform-mem-sync".into()).spawn(move || {
-            while let Err(mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(interval) {
+            while receiver.recv_timeout(interval) == Err(mpsc::RecvTimeoutError::Timeout) {
                 flusher.sync()?;
             }
             Ok(())

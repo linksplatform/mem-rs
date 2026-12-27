@@ -75,6 +75,7 @@ impl<T: AnyBitPattern> Deref for ReadOnlyFile<T> {
 
 /// An existing file mapped read-write at its exact byte length. Only complete
 /// plain-data elements are writable. Neither growth nor shrinkage is allowed.
+///
 /// Call [sync](Self::sync) to observe durability errors before dropping it.
 #[derive(Debug)]
 pub struct FixedFile<T, M: Mapper = DefaultMapper> {

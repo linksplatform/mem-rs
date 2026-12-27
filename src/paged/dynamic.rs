@@ -90,7 +90,7 @@ impl Window<'_> {
     fn release(&mut self) -> io::Result<()> {
         let size = capacity::page_size();
         let pages = std::mem::take(&mut self.pages);
-        let memory = &mut self.memory;
+        let memory = &mut *self.memory;
         if memory.file.is_some() {
             let count = pages.len() / size;
             memory.region.change(pages, false)?;
