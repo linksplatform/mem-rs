@@ -122,6 +122,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate documentation and links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2
+        with:
+          lycheeVersion: v0.24.2
+          # Limit remote requests to trusted scheduled runs. Never follow PR URLs.
+          args: >-
+            ${{ github.event_name != 'schedule' && '--offline' || '--exclude-all-private' }}
+            --max-retries 3 --no-progress --exclude-path docs/case-studies
+            --exclude-path dev/log './**/*.md'
       # Bundles shellcheck and pyflakes for inline scripts.
       - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # v1.7.12
       - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2

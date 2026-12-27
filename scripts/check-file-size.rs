@@ -15,6 +15,7 @@ use std::process::exit;
 use walkdir::WalkDir;
 
 const MAX_LINES: usize = 1000;
+const MAX_DOC_LINES: usize = 2500;
 
 fn count_lines(path: &Path) -> Result<usize, std::io::Error> {
     let content = fs::read_to_string(path)?;
@@ -24,6 +25,7 @@ fn count_lines(path: &Path) -> Result<usize, std::io::Error> {
 struct Violation {
     file: String,
     lines: usize,
+    limit: usize,
 }
 
 fn main() {
@@ -43,13 +45,15 @@ fn main() {
     {
         let path = entry.path();
 
-        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("rs" | "py" | "sh" | "cs" | "mjs" | "yml" | "yaml")) {
-            continue;
-        }
+        let limit = match path.extension().and_then(|ext| ext.to_str()) {
+            Some("md") => MAX_DOC_LINES,
+            Some("rs" | "py" | "sh" | "cs" | "mjs" | "yml" | "yaml") => MAX_LINES,
+            _ => continue,
+        };
 
         match count_lines(path) {
             Ok(line_count) => {
-                if line_count > MAX_LINES {
+                if line_count > limit {
                     let relative_path = path
                         .strip_prefix(&cwd)
                         .unwrap_or(path)
@@ -58,6 +62,7 @@ fn main() {
                     violations.push(Violation {
                         file: relative_path,
                         lines: line_count,
+                        limit,
                     });
                 }
             }
@@ -75,10 +80,10 @@ fn main() {
         for violation in &violations {
             println!(
                 "  {}: {} lines (exceeds {})",
-                violation.file, violation.lines, MAX_LINES
+                violation.file, violation.lines, violation.limit
             );
         }
-        println!("\nPlease refactor these files to be under {} lines\n", MAX_LINES);
+
         exit(1);
     }
 }

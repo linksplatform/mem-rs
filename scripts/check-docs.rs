@@ -76,7 +76,13 @@ fn check_changelog(changelog: &str) -> Result<(), String> {
 fn check_files() -> Result<(), String> {
     let read =
         |path| fs::read_to_string(path).map_err(|error| format!("Could not read {path}: {error}"));
-    check_readme(&read("Cargo.toml")?, &read("README.md")?)?;
+    let readme = read("README.md")?;
+    for section in ["## Installation", "## Usage", "## License"] {
+        if !readme.lines().any(|line| line == section) {
+            return Err(format!("Missing README section {section}"));
+        }
+    }
+    check_readme(&read("Cargo.toml")?, &readme)?;
     check_changelog(&read("CHANGELOG.md")?)
 }
 
