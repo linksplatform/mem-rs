@@ -78,9 +78,8 @@ jobs:
         with:
           toolchain: 1.101.0
 
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
-        with:
-          tool: rust-script@0.36.0
+      - name: Install rust-script
+        run: bash scripts/install-rust-script.sh
 
       - name: Scan tracked worktree for secrets
         run: |
@@ -163,10 +162,15 @@ jobs:
           ruff check --select E4,E7,E9,F scripts experiments
           ruff format --check scripts experiments/issue-70
           python3 -Werror -m unittest discover -s experiments/issue-70 -v
-          shellcheck experiments/issue-60/check-workspace.sh
+          shellcheck scripts/*.sh experiments/issue-60/check-workspace.sh
 
   codeql:
     name: CodeQL (${{ matrix.language }})
+    permissions:
+      contents: read
+      security-events: read
+    env:
+      CODEQL_ACTION_FILE_COVERAGE_ON_PRS: "true"
     needs: detect-changes
     if: needs.detect-changes.outputs.checks == 'true'
     runs-on: ubuntu-24.04
@@ -242,9 +246,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Install rust-script
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
-        with:
-          tool: rust-script@0.36.0
+        run: bash scripts/install-rust-script.sh
 
       - name: Cache cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -332,7 +334,8 @@ jobs:
       - name: Install audit tools
         uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
-          tool: cargo-audit@0.23.0,rust-script@0.36.0
+          tool: cargo-audit@0.23.0
+      - run: bash scripts/install-rust-script.sh
 
       # Audit every target and include dev dependencies. Informational findings
       # (including unsound/unmaintained packages) and yanked crates must fail.
@@ -572,9 +575,7 @@ jobs:
           toolchain: 1.101.0
 
       - name: Install rust-script
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
-        with:
-          tool: rust-script@0.36.0
+        run: bash scripts/install-rust-script.sh
 
       - name: Require the validated main revision
         run: |
@@ -670,9 +671,7 @@ jobs:
           toolchain: 1.101.0
 
       - name: Install rust-script
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
-        with:
-          tool: rust-script@0.36.0
+        run: bash scripts/install-rust-script.sh
 
       - name: Require the validated main revision
         run: |
@@ -789,9 +788,7 @@ jobs:
           toolchain: 1.101.0
 
       - name: Install rust-script
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
-        with:
-          tool: rust-script@0.36.0
+        run: bash scripts/install-rust-script.sh
 
       - name: Create changelog fragment
         env:

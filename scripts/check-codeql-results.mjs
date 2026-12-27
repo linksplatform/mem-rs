@@ -85,6 +85,30 @@ function interpreterDiagnostics(directory, problems) {
   }
 }
 
+function inspectRuns(data, file, problems) {
+  for (const [index, run] of data.runs.entries()) {
+    const context = `${quote(file)}, run ${index + 1}`;
+    if (run?.tool?.driver?.name !== 'CodeQL' || !Array.isArray(run.results) ||
+        !Array.isArray(run.invocations) || !run.invocations.length) {
+      problems.push(`Missing or unsuccessful CodeQL analysis: ${context}`);
+    }
+    for (const [invocationIndex, invocation] of (Array.isArray(run?.invocations) ? run.invocations : []).entries()) {
+      const at = `${context}, invocation ${invocationIndex + 1}`;
+      if (invocation?.executionSuccessful !== true) problems.push(`Missing or unsuccessful CodeQL analysis: ${at}`);
+      if (invocation && typeof invocation === 'object') invocationDiagnostics(invocation, at, problems);
+    }
+    for (const [resultIndex, result] of (Array.isArray(run?.results) ? run.results : []).entries()) {
+      if (typeof result?.ruleId !== 'string' || !hasMessage(result)) {
+        problems.push(`Malformed SARIF result: ${context}, item ${resultIndex + 1}`);
+        continue;
+      }
+      if (result.baselineState === 'absent') continue;
+      problems.push(`Unresolved CodeQL finding: ${context}: ${quote(result.ruleId)} ` +
+        `(${quote(result.level ?? 'warning')}) ${describe(result)}`);
+    }
+  }
+}
+
 export function checkCodeqlResults(directory, interpreterDirectory) {
   const problems = [];
   interpreterDiagnostics(interpreterDirectory, problems);
@@ -101,27 +125,7 @@ export function checkCodeqlResults(directory, interpreterDirectory) {
       problems.push(`Invalid SARIF report: ${quote(file)}`);
       continue;
     }
-    for (const [index, run] of data.runs.entries()) {
-      const context = `${quote(file)}, run ${index + 1}`;
-      if (run?.tool?.driver?.name !== 'CodeQL' || !Array.isArray(run.results) ||
-          !Array.isArray(run.invocations) || !run.invocations.length) {
-        problems.push(`Missing or unsuccessful CodeQL analysis: ${context}`);
-      }
-      for (const [invocationIndex, invocation] of (Array.isArray(run?.invocations) ? run.invocations : []).entries()) {
-        const at = `${context}, invocation ${invocationIndex + 1}`;
-        if (invocation?.executionSuccessful !== true) problems.push(`Missing or unsuccessful CodeQL analysis: ${at}`);
-        if (invocation && typeof invocation === 'object') invocationDiagnostics(invocation, at, problems);
-      }
-      for (const [resultIndex, result] of (Array.isArray(run?.results) ? run.results : []).entries()) {
-        if (typeof result?.ruleId !== 'string' || !hasMessage(result)) {
-          problems.push(`Malformed SARIF result: ${context}, item ${resultIndex + 1}`);
-          continue;
-        }
-        if (result.baselineState === 'absent') continue;
-        problems.push(`Unresolved CodeQL finding: ${context}: ${quote(result.ruleId)} ` +
-          `(${quote(result.level ?? 'warning')}) ${describe(result)}`);
-      }
-    }
+    inspectRuns(data, file, problems);
   }
   if (problems.length) throw new Error(`${problems.length} CodeQL gate problem(s):\n${problems.join('\n')}`);
   return reports.length;
