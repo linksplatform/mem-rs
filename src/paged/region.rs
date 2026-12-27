@@ -49,7 +49,7 @@ impl Region {
             return Ok(());
         }
         let page = capacity::page_size();
-        assert!(pages.end <= self.size && pages.start % page == 0 && pages.end % page == 0);
+        assert!(pages.end <= self.size && pages.start.is_multiple_of(page) && pages.end.is_multiple_of(page));
         // SAFETY: page-aligned subset of our live reservation. The caller
         // ensures no borrows of the affected range survive a decommit.
         unsafe {

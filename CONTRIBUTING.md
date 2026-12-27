@@ -19,7 +19,7 @@ Thank you for your interest in contributing! This document provides guidelines a
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    ```
 
-   The stable toolchain will be automatically used when you build the project (configured in `rust-toolchain.toml`).
+   The pinned stable toolchain will be automatically used when you build the project (configured in `rust-toolchain.toml`).
 
 3. **Build the project**
 
