@@ -17,7 +17,9 @@ class Configuration(unittest.TestCase):
         self.assertNotIn("python-version-file: pyproject.toml", WORKFLOW)
 
     def test_explicit_rust_toolchain_and_distinct_caches(self):
-        channel = tomllib.loads(Path("rust-toolchain.toml").read_text())["toolchain"]["channel"]
+        channel = tomllib.loads(Path("rust-toolchain.toml").read_text())["toolchain"][
+            "channel"
+        ]
         versions = re.findall(r"^ +toolchain: (.*)$", WORKFLOW, re.M)
         self.assertTrue(versions)
         self.assertEqual(set(versions), {channel})

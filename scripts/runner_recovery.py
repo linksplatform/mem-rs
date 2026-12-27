@@ -1,0 +1,150 @@
+"""Retry only confirmed GitHub capacity failures, using trusted API data.
+
+Adapted from the Rust, Python and JS pipeline templates. No checkout, logs
+or artifacts from the triggering run are used by the privileged workflow.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from urllib.parse import urlencode
+
+NOT_ACQUIRED = (
+    "The job was not acquired by Runner of type hosted even after multiple attempts"
+)
+GATE = "Pipeline Status"
+DIAGNOSTIC = "Hosted runner not acquired"
+
+
+def read(endpoint, pages=False):
+    args = ["gh", "api"]
+    if pages:
+        args.extend(["--paginate", "--slurp"])
+    for attempt in range(3):
+        if os.getenv("CI_VERBOSE") == "1":
+            print(f"Reading {endpoint!r}, attempt {attempt + 1}", file=sys.stderr)
+        result = subprocess.run([*args, endpoint], text=True, capture_output=True)
+        if result.returncode == 0:
+            try:
+                return json.loads(result.stdout)
+            except json.JSONDecodeError:
+                if attempt == 2:
+                    raise
+        elif attempt == 2 or not any(
+            error in result.stderr.lower()
+            for error in (
+                "http 5",
+                "http 429",
+                "connection reset",
+                "unexpected end",
+                "timeout",
+            )
+        ):
+            raise RuntimeError(result.stderr)
+        time.sleep(2**attempt)
+
+
+def classify(jobs, annotations):
+    missing = []
+    gates = []
+    for job in jobs:
+        result = job["conclusion"]
+        if job["name"] == GATE and job.get("status") == "in_progress":
+            continue
+        if result in ("success", "skipped"):
+            continue
+        if result not in ("cancelled", "failure"):
+            return []
+        if not job["runner_name"] and job["steps"] == []:
+            if any(
+                a["message"].strip().rstrip(".") == NOT_ACQUIRED
+                for a in annotations(job)
+            ):
+                missing.append(job["name"])
+                continue
+        if job["name"] == GATE and result == "failure":
+            gates.extend(
+                a["message"] for a in annotations(job) if a["title"] == DIAGNOSTIC
+            )
+            if gates:
+                continue
+        return []
+    if gates and ", ".join(missing) not in gates:
+        return []
+    return missing
+
+
+def inspect_run(repo, run_id, attempt):
+    pages = read(
+        f"{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", True
+    )
+    jobs = [job for page in pages for job in page["jobs"]]
+    if not jobs or any(page["total_count"] != len(jobs) for page in pages):
+        raise ValueError("Incomplete job list")
+
+    def annotations(job):
+        pages = read(
+            f"{repo}/check-runs/{int(job['id'])}/annotations?per_page=100", True
+        )
+        return [item for page in pages for item in page]
+
+    return classify(jobs, annotations)
+
+
+def recover(repo, run_id, attempt, *, apply=False):
+    endpoint = f"{repo}/actions/runs/{run_id}"
+    names = inspect_run(repo, run_id, attempt)
+    if not names:
+        print("No isolated runner acquisition failure.")
+        return
+    run = read(endpoint)
+    if run["conclusion"] != "failure" or run["run_attempt"] != attempt:
+        print("Attempt already restarted or no longer failed.")
+        return
+    query = urlencode(dict(branch=run["head_branch"], event=run["event"], per_page=1))
+    latest = read(f"{repo}/actions/workflows/{run['workflow_id']}/runs?{query}")
+    if latest["workflow_runs"][0]["id"] != run_id:
+        print("A newer run supersedes this one.")
+        return
+    if attempt >= 3:
+        raise SystemExit(
+            f"No runner for {names!r} after {attempt} attempts. Rerun {run_id} when capacity returns."
+        )
+    print(f"Retry eligible for run {run_id}, attempt {attempt}, jobs {names!r}")
+    if apply:
+        # A lost response can hide a successful write. Never repeat the POST.
+        subprocess.run(
+            ["gh", "api", "-X", "POST", f"{endpoint}/rerun-failed-jobs"], check=True
+        )
+
+
+def status(needs, repo, run_id, attempt):
+    if not needs:
+        raise ValueError("Missing job results")
+    problems = [
+        k for k, v in needs.items() if v["result"] not in ("success", "skipped")
+    ]
+    if problems:
+        print(f"Failed or cancelled jobs {problems}")
+        names = inspect_run(repo, run_id, attempt)
+        if names:
+            print(f"::error title={DIAGNOSTIC}::{', '.join(names)}")
+        return 1
+    skipped = [k for k, v in needs.items() if v["result"] == "skipped"]
+    print(f"All selected checks passed. Skipped jobs {skipped}")
+    return 0
+
+
+if __name__ == "__main__":
+    target = (
+        "repos/" + os.environ["GITHUB_REPOSITORY"],
+        int(os.environ["RUN_ID"]),
+        int(os.environ["ATTEMPT"]),
+    )
+    if sys.argv[1:] == ["status"]:
+        sys.exit(status(json.loads(os.environ["NEEDS_JSON"]), *target))
+    if sys.argv[1:] not in ([], ["--apply"]):
+        sys.exit("Use status, --apply or no arguments for a dry run")
+    recover(*target, apply="--apply" in sys.argv)
