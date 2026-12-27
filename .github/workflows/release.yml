@@ -134,6 +134,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+      - name: Confirm the dependency graph is accessible
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" |
+            jq -e '.sbom.packages | length > 0'
       - name: Check for stalled Dependabot updates
         if: github.event_name == 'schedule'
         env:
@@ -148,6 +155,37 @@ jobs:
           ruff format --check scripts experiments/issue-70
           python3 -Werror -m unittest discover -s experiments/issue-70 -v
           shellcheck experiments/issue-60/check-workspace.sh
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    needs: detect-changes
+    if: needs.detect-changes.outputs.checks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, actions, python, javascript-typescript, csharp]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          trap-caching: false
+      - run: mkdir "$RUNNER_TEMP/codeql-interpreter"
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        env:
+          CODEQL_ACTION_EXTRA_OPTIONS: >-
+            {"database":{"interpret-results":["--logdir=${{ runner.temp }}/codeql-interpreter"]}}
+        with:
+          # Enforce results locally, including on forks without security-events: write.
+          upload: never
+          output: ${{ runner.temp }}/codeql-results
+      - name: Reject findings and incomplete analysis
+        run: node scripts/check-codeql-results.mjs "$RUNNER_TEMP/codeql-results" "$RUNNER_TEMP/codeql-interpreter"
 
   preflight:
     name: Check crates.io publish credentials
@@ -318,6 +356,7 @@ jobs:
           npm install --global "$manager"
           test "npm@$(npm --version)" = "$manager"
           npm ci
+          git ls-files -z '*.mjs' | xargs -0 -n1 node --check
           npm run lint
           npm test
           node --test experiments/issue-70/*.test.mjs
@@ -436,9 +475,9 @@ jobs:
     name: Build Package
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [lint, msrv, test, audit, fixtures, workflow-lint, preflight]
+    needs: [lint, msrv, test, audit, fixtures, workflow-lint, codeql, preflight]
     if: >-
-      !cancelled() && needs.workflow-lint.result == 'success' &&
+      !cancelled() && needs.codeql.result == 'success' && needs.workflow-lint.result == 'success' &&
       (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') &&
       needs.lint.result == 'success' && needs.msrv.result == 'success' && needs.test.result == 'success' && needs.audit.result == 'success' && needs.fixtures.result == 'success'
     steps:
@@ -467,7 +506,7 @@ jobs:
 
       - name: Check package
         run: |
-          cargo package --locked --no-verify
+          cargo package --locked
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="platform-mem").version')
           archive="target/package/platform-mem-$version.crate"
           test -s "$archive"
@@ -743,7 +782,7 @@ jobs:
   pipeline-status:
     name: Pipeline Status
     if: ${{ !cancelled() }}
-    needs: [detect-changes, workflow-lint, preflight, lint, audit, fixtures, msrv, test, build, auto-release, manual-release, deploy-docs, changelog-pr]
+    needs: [detect-changes, workflow-lint, codeql, preflight, lint, audit, fixtures, msrv, test, build, auto-release, manual-release, deploy-docs, changelog-pr]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -133,7 +133,7 @@ def required_jobs(event, mode, checks):
     if event != "schedule":
         required.add("lint")
     if checks or event != "pull_request":
-        required.update(["audit", "fixtures"])
+        required.update(["audit", "fixtures", "codeql"])
         if event != "schedule":
             required.update(["test", "msrv", "build"])
     if event == "push":
@@ -173,7 +173,10 @@ def status(needs, repo, run_id, attempt):
     if missing:
         print(f"::error::Missing required checks {sorted(missing)}")
         return 1
-    print(f"All selected checks passed. Skipped jobs {skipped}")
+    event = os.environ["GITHUB_EVENT_NAME"]
+    print(
+        f"::notice::All selected checks passed for {event}, mode={os.getenv('RELEASE_MODE') or 'automatic'}, build inputs changed={checks}. Skipped jobs {skipped}"
+    )
     return 0
 
 

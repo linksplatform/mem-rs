@@ -47,7 +47,7 @@ class Recovery(unittest.TestCase):
         self.assertNotIn("preflight", jobs("workflow_dispatch", "checks", True))
         self.assertEqual(
             jobs("schedule", "", True),
-            {"detect-changes", "workflow-lint", "audit", "fixtures"},
+            {"detect-changes", "workflow-lint", "audit", "fixtures", "codeql"},
         )
 
     @patch.object(recovery, "inspect_run", return_value=["macOS"])
