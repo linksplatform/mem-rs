@@ -1,8 +1,12 @@
 //! Memory-mapped files: [`FileMapped`], the file and view it shares with
 //! [`Flusher`]s ([`MappedFile`]), and its remap primitives.
 
+mod exact;
+mod periodic;
 #[cfg(windows)]
 mod windows;
+pub use exact::{FixedFile, ReadOnlyFile};
+pub use periodic::PeriodicSync;
 
 use {
     crate::{

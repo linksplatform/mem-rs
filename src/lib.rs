@@ -147,7 +147,9 @@ pub use {
     alloc::Alloc,
     array_mem::{ArrayMem, InlineMem, SliceMem, Slots},
     file_array::FileArray,
-    file_mapped::{FileMapped, Flusher, MappedFile, ViewGuard},
+    file_mapped::{
+        FileMapped, FixedFile, Flusher, MappedFile, PeriodicSync, ReadOnlyFile, ViewGuard,
+    },
     map::{DefaultMapper, Mapper, View},
     raw_mem::{CallOnce, ErasedMem, Error, FillFn, RawMem, Result, raw_element, uninit},
     raw_place::RawPlace,
