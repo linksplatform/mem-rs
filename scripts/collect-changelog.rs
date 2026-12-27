@@ -16,12 +16,12 @@
 //! time = "0.3.55"
 //! ```
 
+use regex::Regex;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::exit;
 use time::UtcDateTime;
-use regex::Regex;
 
 #[path = "changelog-entry.rs"]
 mod changelog_entry;
@@ -59,11 +59,7 @@ fn get_rust_root() -> String {
 }
 
 fn get_cargo_toml_path(rust_root: &str) -> String {
-    if rust_root == "." {
-        "./Cargo.toml".to_string()
-    } else {
-        format!("{}/Cargo.toml", rust_root)
-    }
+    if rust_root == "." { "./Cargo.toml".to_string() } else { format!("{}/Cargo.toml", rust_root) }
 }
 
 fn get_changelog_dir(rust_root: &str) -> String {
@@ -104,37 +100,18 @@ fn strip_frontmatter(content: &str) -> String {
     }
 }
 
-fn collect_fragments(changelog_dir: &str) -> String {
-    let dir_path = Path::new(changelog_dir);
-    if !dir_path.exists() {
-        return String::new();
-    }
+#[path = "changelog-files.rs"]
+mod changelog_files;
 
-    let mut files: Vec<_> = match fs::read_dir(dir_path) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().map_or(false, |ext| ext == "md")
-                    && p.file_name().map_or(false, |name| name != "README.md")
-            })
-            .collect(),
-        Err(_) => return String::new(),
-    };
-
-    files.sort();
-
-    let mut fragments = Vec::new();
-    for file in &files {
-        if let Ok(raw_content) = fs::read_to_string(file) {
-            let content = strip_frontmatter(&raw_content);
-            if !content.is_empty() {
-                fragments.push(content);
-            }
-        }
-    }
-
-    fragments.join("\n\n")
+fn collect_fragments(files: &[std::path::PathBuf]) -> String {
+    files
+        .iter()
+        .map(|file| {
+            strip_frontmatter(&changelog_files::read_file(file).expect("Read changelog fragment"))
+        })
+        .filter(|body| !body.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn update_changelog(changelog_file: &str, version: &str, fragments: &str) {
@@ -148,26 +125,6 @@ fn update_changelog(changelog_file: &str, version: &str, fragments: &str) {
     fs::write(changelog_file, content).expect("Failed to write changelog");
 
     println!("Updated CHANGELOG.md with version {}", version);
-}
-
-fn remove_fragments(changelog_dir: &str) {
-    let dir_path = Path::new(changelog_dir);
-    if !dir_path.exists() {
-        return;
-    }
-
-    if let Ok(entries) = fs::read_dir(dir_path) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.extension().map_or(false, |ext| ext == "md")
-                && path.file_name().map_or(false, |name| name != "README.md")
-            {
-                if fs::remove_file(&path).is_ok() {
-                    println!("Removed {}", path.display());
-                }
-            }
-        }
-    }
 }
 
 fn main() {
@@ -186,7 +143,8 @@ fn main() {
 
     println!("Collecting changelog fragments for version {}", version);
 
-    let fragments = collect_fragments(&changelog_dir);
+    let files = changelog_files::list_fragments(Path::new(&changelog_dir)).expect("List fragments");
+    let fragments = collect_fragments(&files);
 
     if fragments.is_empty() {
         println!("No changelog fragments found");
@@ -194,7 +152,9 @@ fn main() {
     }
 
     update_changelog(&changelog_file, &version, &fragments);
-    remove_fragments(&changelog_dir);
+    for file in files {
+        fs::remove_file(file).expect("Remove consumed fragment");
+    }
 
     println!("Changelog collection complete");
 }

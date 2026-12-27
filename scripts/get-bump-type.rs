@@ -24,10 +24,11 @@
 //! ```
 
 use std::env;
-use std::fs;
+#[path = "changelog-files.rs"]
+mod changelog_files;
+use regex::Regex;
 use std::path::Path;
 use std::process::exit;
-use regex::Regex;
 
 fn get_arg(name: &str) -> Option<String> {
     let args: Vec<String> = env::args().collect();
@@ -101,52 +102,18 @@ fn parse_frontmatter(content: &str) -> Option<String> {
 }
 
 fn determine_bump_type(changelog_dir: &str, default_bump: &str) -> (String, usize) {
-    let dir_path = Path::new(changelog_dir);
-    if !dir_path.exists() {
-        println!("No {} directory found", changelog_dir);
-        return (default_bump.to_string(), 0);
-    }
-
-    let mut files: Vec<_> = match fs::read_dir(dir_path) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().map_or(false, |ext| ext == "md")
-                    && p.file_name().map_or(false, |name| name != "README.md")
-            })
-            .collect(),
-        Err(_) => {
-            println!("No changelog fragments found");
-            return (default_bump.to_string(), 0);
-        }
-    };
-
-    if files.is_empty() {
-        println!("No changelog fragments found");
-        return (default_bump.to_string(), 0);
-    }
-
-    files.sort();
-
+    let files = changelog_files::list_fragments(Path::new(changelog_dir)).expect("List fragments");
     let mut highest_priority: u8 = 0;
     let mut highest_bump_type = default_bump.to_string();
 
     for file in &files {
-        if let Ok(content) = fs::read_to_string(file) {
-            if let Some(bump) = parse_frontmatter(&content) {
-                let priority = bump_priority(&bump);
-                if priority > highest_priority {
-                    highest_priority = priority;
-                    highest_bump_type = bump.clone();
-                }
-                println!("Fragment {}: bump={}", file.file_name().unwrap().to_string_lossy(), bump);
-            } else {
-                println!(
-                    "Fragment {}: no bump specified, using default",
-                    file.file_name().unwrap().to_string_lossy()
-                );
-            }
+        let content = changelog_files::read_file(file).expect("Read fragment");
+        let bump = parse_frontmatter(&content).expect("Missing bump in changelog fragment");
+        let priority = bump_priority(&bump);
+        assert!(priority > 0, "Invalid bump in {}", file.display());
+        if priority > highest_priority {
+            highest_priority = priority;
+            highest_bump_type = bump;
         }
     }
 

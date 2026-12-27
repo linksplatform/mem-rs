@@ -27,7 +27,7 @@ struct Violation {
 }
 
 fn main() {
-    println!("\nChecking Rust files for maximum {} lines...\n", MAX_LINES);
+    println!("\nChecking source files for maximum {} lines...\n", MAX_LINES);
 
     let cwd = std::env::current_dir().expect("Failed to get current directory");
     let mut violations: Vec<Violation> = Vec::new();
@@ -38,12 +38,12 @@ fn main() {
             entry.depth() == 0
                 || !matches!(entry.file_name().to_str(), Some("target" | ".git" | "node_modules"))
         })
-        .filter_map(Result::ok)
+        .map(|entry| entry.expect("Walk source tree"))
         .filter(|e| e.file_type().is_file())
     {
         let path = entry.path();
 
-        if !path.extension().is_some_and(|ext| ext == "rs") {
+        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("rs" | "py" | "sh" | "cs" | "mjs" | "yml" | "yaml")) {
             continue;
         }
 
@@ -62,7 +62,7 @@ fn main() {
                 }
             }
             Err(e) => {
-                eprintln!("Warning: Could not read {}: {}", path.display(), e);
+                panic!("Could not read {}: {}", path.display(), e);
             }
         }
     }

@@ -27,16 +27,17 @@
 //! ```cargo
 //! [dependencies]
 //! regex = "1.13.2"
-//! ureq = { version = "3.6.1", features = ["json"] }
-//! serde = { version = "1.0.230", features = ["derive"] }
+//! ureq = "3.6.1"
+//! serde_json = "1.0.157"
 //! ```
 
+use regex::Regex;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::exit;
-use regex::Regex;
-use serde::Deserialize;
+#[path = "registry.rs"]
+mod registry;
 
 fn get_arg(name: &str) -> Option<String> {
     let args: Vec<String> = env::args().collect();
@@ -71,11 +72,7 @@ fn get_rust_root() -> String {
 }
 
 fn get_cargo_toml_path(rust_root: &str) -> String {
-    if rust_root == "." {
-        "./Cargo.toml".to_string()
-    } else {
-        format!("{}/Cargo.toml", rust_root)
-    }
+    if rust_root == "." { "./Cargo.toml".to_string() } else { format!("{}/Cargo.toml", rust_root) }
 }
 
 #[path = "github-output.rs"]
@@ -108,97 +105,45 @@ fn get_crate_name(cargo_toml_path: &str) -> Result<String, String> {
     }
 }
 
-#[derive(Deserialize)]
-struct CratesIoVersion {
-    version: Option<CratesIoVersionInfo>,
-}
-
-#[derive(Deserialize)]
-struct CratesIoVersionInfo {
-    num: String,
-}
-
-fn matches_version(body: &mut ureq::Body, version: &str) -> bool {
-    body.read_json::<CratesIoVersion>()
-        .is_ok_and(|data| data.version.is_some_and(|info| info.num == version))
-}
-
-#[test]
-fn registry_response_must_identify_the_requested_version() {
-    let matches = |json: &str| matches_version(&mut ureq::Body::builder().data(json), "1.2.3");
-    assert!(matches(r#"{"version":{"num":"1.2.3"}}"#));
-    assert!(!matches(r#"{"version":{"num":"1.2.4"}}"#));
-    assert!(!matches("{}"));
-    assert!(!matches("invalid"));
-}
-
-fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
-    let url = format!("https://crates.io/api/v1/crates/{}/{}", crate_name, version);
-
-    match ureq::get(&url)
-        .header("User-Agent", "rust-script-check-release")
-        .call()
-    {
-        Ok(mut response) => response.status() == 200 && matches_version(response.body_mut(), version),
-        Err(ureq::Error::StatusCode(404)) => false,
-        Err(e) => {
-            eprintln!("Warning: Could not check crates.io: {}", e);
-            // On error, assume not published (safer than incorrectly skipping)
-            false
-        }
-    }
-}
-
-fn main() {
-    let rust_root = get_rust_root();
-    let cargo_toml = get_cargo_toml_path(&rust_root);
-
-    let has_fragments = env::var("HAS_FRAGMENTS")
-        .map(|v| v == "true")
-        .unwrap_or(false);
-
-    if !has_fragments {
-        // No fragments - check if current version is published on crates.io
-        let crate_name = match get_crate_name(&cargo_toml) {
-            Ok(name) => name,
-            Err(e) => {
-                eprintln!("Error: {}", e);
-                exit(1);
-            }
-        };
-
-        let current_version = match get_current_version(&cargo_toml) {
-            Ok(version) => version,
-            Err(e) => {
-                eprintln!("Error: {}", e);
-                exit(1);
-            }
-        };
-
-        let is_published = check_version_on_crates_io(&crate_name, &current_version);
-
-        println!(
-            "Crate: {}, Version: {}, Published on crates.io: {}",
-            crate_name, current_version, is_published
-        );
-
-        if is_published {
-            println!(
-                "No changelog fragments and v{} already published on crates.io",
-                current_version
-            );
-            set_output("should_release", "false");
-        } else {
-            println!(
-                "No changelog fragments but v{} not yet published to crates.io",
-                current_version
-            );
-            set_output("should_release", "true");
-            set_output("skip_bump", "true");
-        }
-    } else {
-        println!("Found changelog fragments, proceeding with release");
+fn main() -> Result<(), String> {
+    let manifest = get_cargo_toml_path(&get_rust_root());
+    let name = get_crate_name(&manifest)?;
+    let version = get_current_version(&manifest)?;
+    let verify = env::args().any(|arg| arg == "--verify");
+    let fragments = !verify && env::var("HAS_FRAGMENTS").as_deref() == Ok("true");
+    if fragments {
         set_output("should_release", "true");
         set_output("skip_bump", "false");
+        set_output("publish_crate", "true");
+        return Ok(());
     }
+
+    let repo = env::var("GITHUB_REPOSITORY").map_err(|e| e.to_string())?;
+    let tag = format!("v{version}");
+    for attempt in 1..=8 {
+        let published = registry::version_exists(&name, &version)?;
+        let released = registry::artifact_exists(
+            &format!("https://api.github.com/repos/{repo}/releases/tags/{tag}"),
+            &[],
+            "tag_name",
+            &tag,
+            |data| data["draft"] == false,
+        )?;
+        println!(
+            "{name} {version} on crates.io={published}, GitHub={released} (attempt {attempt})"
+        );
+        if !verify {
+            set_output("should_release", if published && released { "false" } else { "true" });
+            set_output("skip_bump", "true");
+            set_output("publish_crate", if published { "false" } else { "true" });
+            return Ok(());
+        }
+        if published && released {
+            return Ok(());
+        }
+        if attempt < 8 {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+    }
+    Err(format!("Could not verify public artifacts for {name} {version}"))
 }

@@ -252,9 +252,11 @@ fn main() {
     let changelog_dir = get_changelog_dir(&rust_root);
     let changelog_file = get_changelog_path(&rust_root);
 
+    assert!(exec_check("git", &["diff", "--cached", "--quiet"]), "Unexpected staged changes before release");
+
     // Configure git
-    let _ = exec("git", &["config", "user.name", "github-actions[bot]"]);
-    let _ = exec("git", &["config", "user.email", "github-actions[bot]@users.noreply.github.com"]);
+    exec("git", &["config", "user.name", "github-actions[bot]"]).expect("Set git name");
+    exec("git", &["config", "user.email", "github-actions[bot]@users.noreply.github.com"]).expect("Set git email");
 
     // Get current version
     let content = match fs::read_to_string(&cargo_toml) {
@@ -277,10 +279,8 @@ fn main() {
 
     // Check if this version was already released
     if check_tag_exists(&new_version) {
-        println!("Tag v{} already exists", new_version);
-        set_output("already_released", "true");
-        set_output("new_version", &new_version);
-        return;
+        eprintln!("::error::Tag v{new_version} already exists. Check the release commit before retrying.");
+        exit(1);
     }
 
     // Update version in Cargo.toml
@@ -363,17 +363,11 @@ fn main() {
     }
     println!("Created tag v{}", new_version);
 
-    // Push changes and tag
-    if let Err(e) = exec("git", &["push"]) {
-        eprintln!("Error pushing: {}", e);
+    // The version commit and its matching tag must land together.
+    if let Err(e) = exec("git", &["push", "--atomic", "origin", "HEAD:refs/heads/main", &format!("refs/tags/v{new_version}")]) {
+        eprintln!("::error::Release push rejected. Check branch rules or retry on the latest validated revision. {e}");
         exit(1);
     }
-
-    if let Err(e) = exec("git", &["push", "--tags"]) {
-        eprintln!("Error pushing tags: {}", e);
-        exit(1);
-    }
-    println!("Pushed changes and tags");
 
     set_output("version_committed", "true");
     set_output("new_version", &new_version);
