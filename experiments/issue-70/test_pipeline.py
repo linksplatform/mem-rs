@@ -75,6 +75,22 @@ class Configuration(unittest.TestCase):
         self.assertRegex(Path(".python-version").read_text().strip(), r"^3\.15\.\d+$")
         self.assertNotIn("python-version-file: pyproject.toml", WORKFLOW)
 
+    def test_audit_uses_the_pinned_compiler(self):
+        audit = WORKFLOW.split("\n  audit:")[1].split("\n  fixtures:")[0]
+        self.assertIn("uses: dtolnay/rust-toolchain@", audit)
+        self.assertLess(audit.index("rust-toolchain@"), audit.index("cargo audit"))
+
+    def test_codeql_traces_the_locked_fixture_build(self):
+        codeql = WORKFLOW.split("\n  codeql:")[1].split("\n  preflight:")[0]
+        self.assertIn("matrix.language == 'csharp' && 'manual'", codeql)
+        self.assertIn("dotnet restore --locked-mode -warnaserror", codeql)
+        self.assertLess(
+            codeql.index("codeql-action/init"), codeql.index("dotnet build")
+        )
+        self.assertLess(
+            codeql.index("dotnet build"), codeql.index("codeql-action/analyze")
+        )
+
     def test_explicit_rust_toolchain_and_distinct_caches(self):
         channel = tomllib.loads(Path("rust-toolchain.toml").read_text())["toolchain"][
             "channel"

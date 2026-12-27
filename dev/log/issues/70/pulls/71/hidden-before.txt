@@ -1,0 +1,37 @@
+test_audit_uses_the_pinned_compiler (test_pipeline.Configuration.test_audit_uses_the_pinned_compiler) ... FAIL
+test_codeql_traces_the_locked_fixture_build (test_pipeline.Configuration.test_codeql_traces_the_locked_fixture_build) ... FAIL
+test_every_job_has_a_bound_and_a_gate (test_pipeline.Configuration.test_every_job_has_a_bound_and_a_gate) ... ok
+test_explicit_rust_toolchain_and_distinct_caches (test_pipeline.Configuration.test_explicit_rust_toolchain_and_distinct_caches) ... ok
+test_lockfile_inventory (test_pipeline.Configuration.test_lockfile_inventory) ... ok
+test_python_supports_dependabot_image (test_pipeline.Configuration.test_python_supports_dependabot_image) ... ok
+test_stuck_updates (test_pipeline.Configuration.test_stuck_updates) ... ok
+test_incident_annotations (test_recovery.Recovery.test_incident_annotations) ... ok
+test_missing_pages_abort (test_recovery.Recovery.test_missing_pages_abort) ... ok
+test_only_confirmed_acquisition_failure (test_recovery.Recovery.test_only_confirmed_acquisition_failure) ... ok
+test_only_current_attempt_can_retry (test_recovery.Recovery.test_only_current_attempt_can_retry) ... ok
+test_required_job_skip_fails_the_gate (test_recovery.Recovery.test_required_job_skip_fails_the_gate) ... ok
+test_required_jobs (test_recovery.Recovery.test_required_jobs) ... ok
+
+======================================================================
+FAIL: test_audit_uses_the_pinned_compiler (test_pipeline.Configuration.test_audit_uses_the_pinned_compiler)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gh-issue-solver-1798373032764/experiments/issue-70/test_pipeline.py", line 80, in test_audit_uses_the_pinned_compiler
+    self.assertIn("uses: dtolnay/rust-toolchain@", audit)
+AssertionError: 'uses: dtolnay/rust-toolchain@' not found in '\n    needs: detect-changes\n    if: needs.detect-changes.outputs.checks == \'true\'\n    name: Audit locked dependencies\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n\n      - name: Review dependencies introduced by the pull request\n        if: github.event_name == \'pull_request\'\n        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1\n        with:\n          fail-on-severity: high\n          comment-summary-in-pr: never\n\n      - name: Install audit tools\n        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10\n        with:\n          tool: cargo-audit@0.23.0\n      - run: bash scripts/install-rust-script.sh\n\n      # Audit every target and include dev dependencies. Informational findings\n      # (including unsound/unmaintained packages) and yanked crates must fail.\n      - name: Audit library and example lockfiles\n        run: |\n          cargo audit --file Cargo.lock --deny warnings\n          cargo audit --file examples/doublets_persistence/Cargo.lock --deny warnings\n\n      - name: Audit embedded rust-script manifests\n        run: |\n          git ls-files -z \'scripts/*.rs\' \'experiments/*.rs\' > "$RUNNER_TEMP/scripts"\n          while IFS= read -r -d \'\' script; do\n            grep -q \'^//! \\[dependencies\\]\' "$script" || continue\n            project=$(rust-script --package "$script")\n            cargo generate-lockfile --manifest-path "$project/Cargo.toml"\n            cargo audit --file "$project/Cargo.lock" --deny warnings --no-fetch\n          done < "$RUNNER_TEMP/scripts"\n'
+
+======================================================================
+FAIL: test_codeql_traces_the_locked_fixture_build (test_pipeline.Configuration.test_codeql_traces_the_locked_fixture_build)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gh-issue-solver-1798373032764/experiments/issue-70/test_pipeline.py", line 85, in test_codeql_traces_the_locked_fixture_build
+    self.assertIn("matrix.language == 'csharp' && 'manual'", codeql)
+AssertionError: "matrix.language == 'csharp' && 'manual'" not found in '\n    name: CodeQL (${{ matrix.language }})\n    permissions:\n      contents: read\n      security-events: read\n    env:\n      CODEQL_ACTION_FILE_COVERAGE_ON_PRS: "true"\n    needs: detect-changes\n    if: needs.detect-changes.outputs.checks == \'true\'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    strategy:\n      fail-fast: false\n      matrix:\n        language: [rust, actions, python, javascript-typescript, csharp]\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4\n        with:\n          languages: ${{ matrix.language }}\n          build-mode: none\n          trap-caching: false\n      - run: mkdir "$RUNNER_TEMP/codeql-interpreter"\n      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4\n        env:\n          CODEQL_ACTION_EXTRA_OPTIONS: >-\n            {"database":{"interpret-results":["--logdir=${{ runner.temp }}/codeql-interpreter"]}}\n        with:\n          # Enforce results locally, including on forks without security-events: write.\n          upload: never\n          output: ${{ runner.temp }}/codeql-results\n      - name: Reject findings and incomplete analysis\n        run: node scripts/check-codeql-results.mjs "$RUNNER_TEMP/codeql-results" "$RUNNER_TEMP/codeql-interpreter"\n'
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.005s
+
+FAILED (failures=2)
+A newer run supersedes this one.
+Attempt already restarted or no longer failed.
+Retry eligible for run 100, attempt 1, jobs ['macOS']

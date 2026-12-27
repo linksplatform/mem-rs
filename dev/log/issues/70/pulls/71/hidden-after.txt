@@ -1,0 +1,29 @@
+test_audit_uses_the_pinned_compiler (test_pipeline.Configuration.test_audit_uses_the_pinned_compiler) ... ok
+test_codeql_traces_the_locked_fixture_build (test_pipeline.Configuration.test_codeql_traces_the_locked_fixture_build) ... ok
+test_every_job_has_a_bound_and_a_gate (test_pipeline.Configuration.test_every_job_has_a_bound_and_a_gate) ... ok
+test_explicit_rust_toolchain_and_distinct_caches (test_pipeline.Configuration.test_explicit_rust_toolchain_and_distinct_caches) ... ok
+test_lockfile_inventory (test_pipeline.Configuration.test_lockfile_inventory) ... ok
+test_python_supports_dependabot_image (test_pipeline.Configuration.test_python_supports_dependabot_image) ... ok
+test_stuck_updates (test_pipeline.Configuration.test_stuck_updates) ... ok
+test_incident_annotations (test_recovery.Recovery.test_incident_annotations) ... ok
+test_missing_pages_abort (test_recovery.Recovery.test_missing_pages_abort) ... ok
+test_only_confirmed_acquisition_failure (test_recovery.Recovery.test_only_confirmed_acquisition_failure) ... ok
+test_only_current_attempt_can_retry (test_recovery.Recovery.test_only_current_attempt_can_retry) ... ok
+test_required_job_skip_fails_the_gate (test_recovery.Recovery.test_required_job_skip_fails_the_gate) ... ok
+test_required_jobs (test_recovery.Recovery.test_required_jobs) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.004s
+
+OK
+A newer run supersedes this one.
+Attempt already restarted or no longer failed.
+Retry eligible for run 100, attempt 1, jobs ['macOS']
+All checks passed!
+6 files already formatted
+ INFO zizmor: 🌈 zizmor v1.33.1
+ INFO audit: zizmor: 🌈 completed ./.github/dependabot.yml
+ INFO audit: zizmor: 🌈 completed ./.github/workflows/release.yml
+ INFO audit: zizmor: 🌈 completed ./.github/workflows/rerun-unacquired.yml
+ INFO audit: zizmor: 🌈 completed ./.pre-commit-config.yaml
+No findings to report. Good job! (2 ignored, 29 suppressed)
