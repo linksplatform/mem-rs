@@ -1,2 +1,2 @@
-createSrcSidebar('[["platform_mem",["",[["map",[],["native.rs"]]],["access.rs","alloc.rs","array_mem.rs","capacity.rs","file_array.rs","file_mapped.rs","lib.rs","map.rs","raw_mem.rs","raw_place.rs","resizable.rs","segmented.rs","shared.rs","utils.rs","virtual_mem.rs"]]]]');
-//{"start":19,"fragment_lengths":[251]}
+createSrcSidebar('[["platform_mem",["",[["file_mapped",[],["exact.rs","periodic.rs"]],["map",[],["native.rs"]],["paged",[],["dynamic.rs","region.rs"]]],["access.rs","alloc.rs","array_mem.rs","capacity.rs","file_array.rs","file_mapped.rs","growth.rs","indexed.rs","lib.rs","map.rs","paged.rs","raw_mem.rs","raw_place.rs","resizable.rs","segmented.rs","shared.rs","utils.rs","virtual_mem.rs"]]]]');
+//{"start":19,"fragment_lengths":[373]}

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["FileMapped","Flusher","MappedFile","ViewGuard"]};
+window.SIDEBAR_ITEMS = {"struct":["FileMapped","FixedFile","Flusher","MappedFile","PeriodicSync","ReadOnlyFile","ViewGuard"]};
