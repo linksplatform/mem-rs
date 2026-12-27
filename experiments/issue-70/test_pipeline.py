@@ -83,6 +83,10 @@ class Configuration(unittest.TestCase):
     def test_codeql_traces_the_locked_fixture_build(self):
         codeql = WORKFLOW.split("\n  codeql:")[1].split("\n  preflight:")[0]
         self.assertIn("matrix.language == 'csharp' && 'manual'", codeql)
+        self.assertIn(
+            "CODEQL_OVERLAY_DATABASE_MODE: ${{ matrix.language == 'csharp' && 'none' || '' }}",
+            codeql,
+        )
         self.assertIn("dotnet restore --locked-mode -warnaserror", codeql)
         self.assertLess(
             codeql.index("codeql-action/init"), codeql.index("dotnet build")
