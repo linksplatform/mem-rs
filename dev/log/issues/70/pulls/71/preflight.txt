@@ -1,0 +1,24 @@
+✔ publish body has valid metadata and no archive length or archive bytes (0.727875ms)
+✔ only the exact missing tarball response proves scoped API credentials (0.191417ms)
+✔ HTTP 200 cannot pass credential preflight (0.103459ms)
+✔ HTTP 401 cannot pass credential preflight (0.041083ms)
+✔ HTTP 403 cannot pass credential preflight (0.06525ms)
+✔ HTTP 404 cannot pass credential preflight (0.041791ms)
+✔ HTTP 429 cannot pass credential preflight (2001.81546ms)
+✔ HTTP 500 cannot pass credential preflight (0.354084ms)
+✔ HTTP 503 cannot pass credential preflight (0.227834ms)
+✔ an unrelated HTTP 400 is unverified: [{"detail":"invalid metadata length"}] (0.251166ms)
+✔ an unrelated HTTP 400 is unverified: [{"detail":"invalid tarball length for remaining payload"}] (0.089833ms)
+✔ an unrelated HTTP 400 is unverified: [] (0.061084ms)
+✔ an unrelated HTTP 400 is unverified: [{"detail":"invalid tarball length"},{"detail":"denied"}] (0.062375ms)
+✔ network and malformed JSON errors stay unknown without leaking secrets (0.221042ms)
+✔ a transient rate limit requires fresh confirmation and retries only once (18.8565ms)
+✔ a retry outside the preflight budget stays unverified (0.157375ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2055.500959

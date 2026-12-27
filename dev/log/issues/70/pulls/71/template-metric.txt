@@ -1,0 +1,4 @@
+1 CodeQL gate problem(s):
+Incomplete CodeQL analysis diagnostic: "/tmp/tmp.VNsN1DS4ar/rust.sarif", run 1, invocation 1, toolExecutionNotifications: "rust/diagnostics/type-inference-consistency-counts" ("warning") "?":"?": "Non-unique certain type information"
+CodeQL internal Rust type-inference counter reported without a level (github/codeql#23537)
+CodeQL gate: 1 report(s) and interpreter logs passed

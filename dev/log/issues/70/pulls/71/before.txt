@@ -1,0 +1,28 @@
+FF
+======================================================================
+FAIL: test_explicit_rust_toolchain_and_distinct_caches (__main__.Configuration.test_explicit_rust_toolchain_and_distinct_caches)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gh-issue-solver-1798373032764/experiments/issue-70/test_pipeline.py", line 23, in test_explicit_rust_toolchain_and_distinct_caches
+    self.assertEqual(set(versions), {channel})
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Items in the first set but not the second:
+'stable'
+
+======================================================================
+FAIL: test_python_supports_dependabot_image (__main__.Configuration.test_python_supports_dependabot_image)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gh-issue-solver-1798373032764/experiments/issue-70/test_pipeline.py", line 15, in test_python_supports_dependabot_image
+    self.assertEqual(project["requires-python"], ">=3.15")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '>=3.15.3' != '>=3.15'
+- >=3.15.3
+?       --
++ >=3.15
+
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.001s
+
+FAILED (failures=2)

@@ -1,0 +1,5 @@
+::warning title=Hosted runner not acquired::macOS (attempt 1); rerunning the failed jobs and the jobs that depend on them.
+Rust replay of obsolete attempt 1 call('run', 'rerun', '100', '--failed', '--repo', 'a/b')
+Rerunning failed jobs for run 100, attempt 1: 'macOS'
+Python partial response call(['api', '--method', 'POST', 'repos/a/b/actions/runs/100/rerun-failed-jobs'])
+JS jobs returned from incomplete response [ { id: 5 } ]
