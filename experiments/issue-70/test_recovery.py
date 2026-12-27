@@ -12,10 +12,44 @@ import runner_recovery as recovery
 
 MISSING = dict(name="Test (macos-26)", conclusion="cancelled", runner_name="", steps=[])
 NOTICE = dict(message=recovery.NOT_ACQUIRED, title="")
-GATE = dict(name=recovery.GATE, conclusion="failure", runner_name="hosted", steps=[{}])
+GATE = dict(
+    name=recovery.GATE,
+    conclusion="failure",
+    runner_name="hosted",
+    steps=[dict(name="Check all job results", conclusion="failure")],
+)
 
 
 class Recovery(unittest.TestCase):
+    def test_pr_capacity_failure_and_independent_gate_failure(self):
+        evidence = Path("dev/log/issues/70/pulls/71")
+        jobs = json.loads((evidence / "52116832019.json").read_text())["jobs"]
+
+        def annotations(job):
+            return json.loads((evidence / f"{job['id']}-annotations.json").read_text())
+
+        self.assertEqual(recovery.classify(jobs, annotations), ["Test (macos-26)"])
+        # The diagnostic survives a later checkout cleanup failure. Retrying
+        # every failed job would then also rerun an independent failure.
+        gate = next(job for job in jobs if job["name"] == recovery.GATE)
+        cleanup = next(s for s in gate["steps"] if s["name"].startswith("Post Run"))
+        cleanup["conclusion"] = "failure"
+        self.assertFalse(recovery.classify(jobs, annotations))
+
+    def test_gate_matches_multiple_shortages_across_job_list_orderings(self):
+        second = MISSING | dict(name="Test (windows-2025)")
+        diagnostic = dict(
+            title=recovery.DIAGNOSTIC,
+            message="Test (macos-26), Test (windows-2025)",
+        )
+        self.assertEqual(
+            recovery.classify(
+                [second, GATE, MISSING],
+                lambda job: [diagnostic] if job == GATE else [NOTICE],
+            ),
+            [MISSING["name"], second["name"]],
+        )
+
     def test_incident_annotations(self):
         evidence = Path("dev/log/issues/70/pulls/71")
         job = json.loads((evidence / "macos-job.json").read_text())
@@ -48,6 +82,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(classify(MISSING), [MISSING["name"]])
         for change in (
             dict(runner_name="hosted"),
+            dict(runner_id=42),
             dict(steps=[{}]),
             dict(conclusion="timed_out"),
         ):

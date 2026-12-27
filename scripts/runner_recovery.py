@@ -48,7 +48,7 @@ def read(endpoint, pages=False):
 
 def classify(jobs, annotations):
     missing = []
-    gates = []
+    gate_message = None
     for job in jobs:
         result = job["conclusion"]
         if job["name"] == GATE and job.get("status") == "in_progress":
@@ -57,21 +57,33 @@ def classify(jobs, annotations):
             continue
         if result not in ("cancelled", "failure"):
             return []
-        if not job["runner_name"] and job["steps"] == []:
+        if not job.get("runner_id") and not job["runner_name"] and job["steps"] == []:
             if any(
                 a["message"].strip().rstrip(".") == NOT_ACQUIRED
                 for a in annotations(job)
             ):
                 missing.append(job["name"])
                 continue
-        if job["name"] == GATE and result == "failure":
-            gates.extend(
+        if job["name"] == GATE and result == "failure" and gate_message is None:
+            # As in the JS template, a checkout or cleanup failure is independent
+            # even if the status step also reported a runner shortage.
+            problems = [
+                (step["name"], step["conclusion"])
+                for step in job["steps"]
+                if step["conclusion"] not in ("success", "skipped")
+            ]
+            if problems != [("Check all job results", "failure")]:
+                return []
+            diagnostics = [
                 a["message"] for a in annotations(job) if a["title"] == DIAGNOSTIC
-            )
-            if gates:
+            ]
+            if len(diagnostics) == 1:
+                gate_message = diagnostics[0]
                 continue
         return []
-    if gates and ", ".join(missing) not in gates:
+    # The gate and workflow_run listener fetch the job list independently.
+    missing.sort()
+    if gate_message is not None and ", ".join(missing) != gate_message:
         return []
     return missing
 
