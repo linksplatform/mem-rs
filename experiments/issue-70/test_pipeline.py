@@ -86,6 +86,9 @@ class Configuration(unittest.TestCase):
         self.assertIn(
             "CODEQL_EXTRACTOR_PYTHON_OPTION_PYTHON_EXECUTABLE_NAME: python3", codeql
         )
+        self.assertIn("CODEQL_EXTRACTOR_PYTHON_ENABLE_SITE:", codeql)
+        self.assertIn('PYTHONNOUSERSITE: "1"', codeql)
+        self.assertIn("python3 -s -c 'import gzip'", codeql)
         self.assertIn('CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"', codeql)
 
     def test_codeql_traces_the_locked_fixture_build(self):

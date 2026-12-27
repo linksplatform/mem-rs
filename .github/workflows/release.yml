@@ -207,9 +207,16 @@ jobs:
         run: |
           dotnet restore --locked-mode -warnaserror
           dotnet build --no-restore -warnaserror
+      - name: Check gzip with the Python 3 interpreter used for extraction
+        if: matrix.language == 'python'
+        run: python3 -s -c 'import gzip'
       - run: mkdir "$RUNNER_TEMP/codeql-interpreter"
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         env:
+          # No pip installs in this job. Use the runner's Python 3 with user sites
+          # disabled and avoid the extractor's second Python 2 probe (github/codeql#23538).
+          CODEQL_EXTRACTOR_PYTHON_ENABLE_SITE: ${{ matrix.language == 'python' && '1' || '' }}
+          PYTHONNOUSERSITE: "1"
           CODEQL_ACTION_EXTRA_OPTIONS: >-
             {"database":{"interpret-results":["--logdir=${{ runner.temp }}/codeql-interpreter"]}}
         with:
