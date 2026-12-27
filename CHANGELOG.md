@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 <!-- changelog-insert-here -->
+## [0.11.0] - 2026-12-27
+
+### Changed
+- Require Rust 1.101.0 and refresh library, example and development dependencies. The C# fixture generator now targets .NET 11.
+
+### Security
+- Replace unmaintained chrono in release scripts and include script dependencies in the weekly advisory check.
+
+### Fixed
+- Restore Python dependency graph updates and distinguish hosted runner shortages from failed tests. Harden release and pull request checks.
+
 ## [0.10.0] - 2026-12-27
 
 ### Added
