@@ -1,0 +1,12 @@
+{
+  "name": "platform-mem-experiments",
+  "private": true,
+  "packageManager": "npm@12.2.3",
+  "engines": {
+    "node": "26.15.1"
+  },
+  "scripts": {
+    "lint": "node --check experiments/test_version_parse.mjs",
+    "test": "node experiments/test_version_parse.mjs"
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Platform.Memory": {
+        "type": "Direct",
+        "requested": "[0.4.1, )",
+        "resolved": "0.4.1",
+        "contentHash": "Jz4Xb0B8pmh6BU9hhvqMgK2L+R0fCxSk1bGWL7WK/WYKAYSuGaJUAvzWdJLTECyfs+w6PVUxXK53q1OXxHRmMQ==",
+        "dependencies": {
+          "Platform.IO": "0.5.1"
+        }
+      },
+      "Platform.Unsafe": {
+        "type": "Direct",
+        "requested": "[0.6.2, )",
+        "resolved": "0.6.2",
+        "contentHash": "7eIThBIcGEqZUHCCH3KclAep9rAv2DZUAymW9v5Pkfhms4xo1Cv5P0DvxATw4Xc4QMLoJrGBMc0thURn/lfyqQ==",
+        "dependencies": {
+          "Platform.Numbers": "0.9.0"
+        }
+      },
+      "Platform.Collections": {
+        "type": "Transitive",
+        "resolved": "0.4.0",
+        "contentHash": "ofU+XTf0CJry3dnpSq5pdiz8cArZDlrd3IaGtYoV8L6e+OhTdx2n544s+XLOZK90KJUsNv/docu2Y97Asdbvuw==",
+        "dependencies": {
+          "Platform.Disposables": "0.4.0",
+          "Platform.Interfaces": "0.5.0",
+          "Platform.Random": "0.3.0",
+          "Platform.Ranges": "0.5.0"
+        }
+      },
+      "Platform.Converters": {
+        "type": "Transitive",
+        "resolved": "0.4.0",
+        "contentHash": "Rz4gLL2zPB/KsqORljmhMaQR8EVcTBnRRO2rz91F/nu+qJXuzpurx4VgtnL0lyso0NfkmNJffTiLucxwYX9pWQ==",
+        "dependencies": {
+          "Platform.Reflection": "0.7.0"
+        }
+      },
+      "Platform.Disposables": {
+        "type": "Transitive",
+        "resolved": "0.4.0",
+        "contentHash": "ko0W4cw5XhNxJANdO1T8srpWRVqpPiXtCohumlbTu33kivRBEmk1ivDsySaNhKTyuYjJnrjRYrgA1iEb2sS+/Q==",
+        "dependencies": {
+          "Platform.Exceptions": "0.5.0"
+        }
+      },
+      "Platform.Exceptions": {
+        "type": "Transitive",
+        "resolved": "0.5.0",
+        "contentHash": "htu3iyPVJinbLxU1I1cpc2qFlur7IF2fTc9u2jqQ+3X1Lyzd3aeK9Y7gJu9ZkdnIO3tbdO6wxr1HZG4UhaIG8A=="
+      },
+      "Platform.Interfaces": {
+        "type": "Transitive",
+        "resolved": "0.5.0",
+        "contentHash": "OBViyjgCYWaXH8xhibYL/fbwHfPP/+qVUDxcFGH22IaYzbrFbfNR5TxW6gsk3LR9QXLANnrLsuI7phZueoj/Tw=="
+      },
+      "Platform.IO": {
+        "type": "Transitive",
+        "resolved": "0.5.1",
+        "contentHash": "MZ+uZIrDZuNZZu8J8gv8RcXwGihSTEo9UvFoRHCGIXQnaQxnJ0gBIF5s/zSjJ1+h8c78lv/wmlSvh4zMzwyJIQ==",
+        "dependencies": {
+          "Platform.Threading": "0.5.0",
+          "Platform.Unsafe": "0.6.1"
+        }
+      },
+      "Platform.Numbers": {
+        "type": "Transitive",
+        "resolved": "0.9.0",
+        "contentHash": "0GgZSH0p+jP933DKtLzCfOAdkJ1cNKrSrisXgMKy0zTMBZOxMxzs83IVXwBju66vm5N/w6lFq8HwCLW0gQsYVA==",
+        "dependencies": {
+          "Platform.Converters": "0.4.0"
+        }
+      },
+      "Platform.Random": {
+        "type": "Transitive",
+        "resolved": "0.3.0",
+        "contentHash": "GX24Xx45cUIr9EZl55evdwb7oYN/nimpoNqDG4zoMDDLqeEpL35zX8IiHHDYITV9F4bjrCrSEiRCVsRFAsi7SQ==",
+        "dependencies": {
+          "Platform.Ranges": "0.5.0"
+        }
+      },
+      "Platform.Ranges": {
+        "type": "Transitive",
+        "resolved": "0.5.0",
+        "contentHash": "CUhZM/4F714NAyrtWtkBx78L4xJpFZ1wp+6ivFvpAXx6DsaBcBsyDxjn5eoLB9LSUYxB11gFkwwmXmJhMgZ3qw==",
+        "dependencies": {
+          "Platform.Exceptions": "0.5.0"
+        }
+      },
+      "Platform.Reflection": {
+        "type": "Transitive",
+        "resolved": "0.7.0",
+        "contentHash": "CvpRnDWH5YArcXlY7lcY0mDYQCtnJAeZsqZ4/IdllJoj7z8JwTufeo/zK62Vn6K0ulTyHNhb+/T3HFusxnrfxA==",
+        "dependencies": {
+          "Platform.Collections": "0.4.0"
+        }
+      },
+      "Platform.Threading": {
+        "type": "Transitive",
+        "resolved": "0.5.0",
+        "contentHash": "Q0p5oVDbhQ76IGHi/vYIX+de9T270XZmNgjNbHtobc+AoJbIWGf+kZXTzq+MmEfXS2ANtGNe9uWN1a7Nzp7olQ==",
+        "dependencies": {
+          "Platform.Collections": "0.4.0"
+        }
+      }
+    }
+  }
+}

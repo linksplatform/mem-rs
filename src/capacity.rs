@@ -32,7 +32,7 @@ pub const fn round_up(value: usize, multiple: usize) -> Option<usize> {
     if multiple == 0 {
         return Some(value);
     }
-    value.div_ceil(multiple).checked_mul(multiple)
+    value.checked_next_multiple_of(multiple)
 }
 
 /// Size in bytes of `count` elements of `T`.

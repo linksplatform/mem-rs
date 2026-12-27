@@ -13,12 +13,13 @@ little-endian because they were written on a little-endian host.
 | `u64-aligned.bin` | 24 bytes | Three `ulong` values `[1, 2, 0]` |
 | `u64-partial.bin` | 26 bytes | Three `ulong` values `[1, 2, 3]` followed by `A5 5A` |
 
-Regenerate the fixtures from the repository root with the .NET 10 SDK on a
+Regenerate the fixtures with the .NET 11 SDK on a
 little-endian host.
 
 ```sh
-dotnet run --project examples/platform_memory_fixtures \
-  --artifacts-path target/platform-memory-fixtures -- tests/fixtures/platform-memory
+cd examples/platform_memory_fixtures
+dotnet restore --locked-mode
+dotnet run --no-restore -- ../../tests/fixtures/platform-memory
 ```
 
 The Rust integration test uses temporary copies because `FileMapped::open`

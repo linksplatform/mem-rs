@@ -1,7 +1,10 @@
 """Wrap README rust blocks that end with a hidden `# Ok::<...>(())` line in an explicit fn main."""
-import re, sys
-path = sys.argv[1]
-text = open(path).read()
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
 def wrap(m):
     body = m.group(1)
     lines = body.rstrip("\n").split("\n")
@@ -19,4 +22,4 @@ def wrap(m):
     head = "\n".join(uses) + ("\n\n" if uses else "")
     return f"```rust\n{head}fn main() -> {ret} {{\n{inner}\n    Ok(())\n}}\n```"
 text = re.sub(r"```rust\n(.*?)```", wrap, text, flags=re.S)
-open(path, "w").write(text)
+path.write_text(text, encoding="utf-8")

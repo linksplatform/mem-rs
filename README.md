@@ -31,7 +31,7 @@ platform-mem = "0.10.0"
 Without any feature, the dependency-free `map::Native` backend maps memory
 with `mmap` on Unix and `CreateFileMappingW` on Windows.
 
-The crate works on stable Rust (edition 2024, Rust 1.85 or newer).
+The crate works on stable Rust (edition 2024, Rust 1.101.0 or newer).
 
 ## Backends
 

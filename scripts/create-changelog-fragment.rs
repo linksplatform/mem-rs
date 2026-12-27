@@ -8,14 +8,14 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! chrono = "0.4"
+//! time = { version = "0.3.55", features = ["formatting", "macros"] }
 //! ```
 
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::exit;
-use chrono::Utc;
+use time::UtcDateTime;
 
 fn get_arg(name: &str) -> Option<String> {
     let args: Vec<String> = env::args().collect();
@@ -39,7 +39,9 @@ fn get_category(bump_type: &str) -> &'static str {
 }
 
 fn generate_timestamp() -> String {
-    Utc::now().format("%Y%m%d%H%M%S").to_string()
+    UtcDateTime::now()
+        .format(time::macros::format_description!("[year][month][day][hour][minute][second]"))
+        .expect("UTC timestamp contains all date and time components")
 }
 
 fn main() {
@@ -85,4 +87,11 @@ fn main() {
     println!();
     println!("Content:");
     println!("{}", fragment_content);
+}
+
+#[test]
+fn fragment_name_uses_a_compact_utc_timestamp() {
+    let stamp = generate_timestamp();
+    assert_eq!(stamp.len(), 14);
+    assert!(stamp.bytes().all(|byte| byte.is_ascii_digit()));
 }
