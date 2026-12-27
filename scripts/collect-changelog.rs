@@ -12,15 +12,15 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! regex = "1"
-//! chrono = "0.4"
+//! regex = "1.13.2"
+//! time = "0.3.55"
 //! ```
 
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::exit;
-use chrono::Utc;
+use time::UtcDateTime;
 use regex::Regex;
 
 #[path = "changelog-entry.rs"]
@@ -138,7 +138,7 @@ fn collect_fragments(changelog_dir: &str) -> String {
 }
 
 fn update_changelog(changelog_file: &str, version: &str, fragments: &str) {
-    let date = Utc::now().format("%Y-%m-%d").to_string();
+    let date = UtcDateTime::now().date().to_string();
     let content = match fs::read_to_string(changelog_file) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),

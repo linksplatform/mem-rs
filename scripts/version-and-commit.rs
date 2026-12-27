@@ -10,8 +10,8 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! regex = "1"
-//! chrono = "0.4"
+//! regex = "1.13.2"
+//! time = "0.3.55"
 //! ```
 
 use std::env;
@@ -20,7 +20,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, exit};
 use regex::Regex;
-use chrono::Utc;
+use time::UtcDateTime;
 
 #[path = "changelog-entry.rs"]
 mod changelog_entry;
@@ -213,7 +213,7 @@ fn collect_changelog(changelog_dir: &str, changelog_file: &str, version: &str) -
     let fragments: Vec<_> = fragments.into_iter().filter(|body| !body.is_empty()).collect();
 
     if !fragments.is_empty() {
-        let date = Utc::now().format("%Y-%m-%d").to_string();
+        let date = UtcDateTime::now().date().to_string();
         let content = match fs::read_to_string(changelog_file) {
             Ok(content) => content,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),

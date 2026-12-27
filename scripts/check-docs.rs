@@ -5,8 +5,8 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! pulldown-cmark = { version = "0.13", default-features = false }
-//! regex = "1"
+//! pulldown-cmark = { version = "0.13.6", default-features = false }
+//! regex = "1.13.2"
 //! ```
 
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};

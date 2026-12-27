@@ -26,10 +26,9 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! regex = "1"
-//! ureq = "2"
-//! serde = { version = "1", features = ["derive"] }
-//! serde_json = "1"
+//! regex = "1.13.2"
+//! ureq = { version = "3.6.1", features = ["json"] }
+//! serde = { version = "1.0.230", features = ["derive"] }
 //! ```
 
 use std::env;
@@ -129,32 +128,32 @@ struct CratesIoVersion {
 
 #[derive(Deserialize)]
 struct CratesIoVersionInfo {
-    #[allow(dead_code)]
     num: String,
+}
+
+fn matches_version(body: &mut ureq::Body, version: &str) -> bool {
+    body.read_json::<CratesIoVersion>()
+        .is_ok_and(|data| data.version.is_some_and(|info| info.num == version))
+}
+
+#[test]
+fn registry_response_must_identify_the_requested_version() {
+    let matches = |json: &str| matches_version(&mut ureq::Body::builder().data(json), "1.2.3");
+    assert!(matches(r#"{"version":{"num":"1.2.3"}}"#));
+    assert!(!matches(r#"{"version":{"num":"1.2.4"}}"#));
+    assert!(!matches("{}"));
+    assert!(!matches("invalid"));
 }
 
 fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
     let url = format!("https://crates.io/api/v1/crates/{}/{}", crate_name, version);
 
     match ureq::get(&url)
-        .set("User-Agent", "rust-script-check-release")
+        .header("User-Agent", "rust-script-check-release")
         .call()
     {
-        Ok(response) => {
-            if response.status() == 200 {
-                // Version exists on crates.io
-                if let Ok(body) = response.into_string() {
-                    if let Ok(data) = serde_json::from_str::<CratesIoVersion>(&body) {
-                        return data.version.is_some();
-                    }
-                }
-            }
-            false
-        }
-        Err(ureq::Error::Status(404, _)) => {
-            // Version doesn't exist on crates.io
-            false
-        }
+        Ok(mut response) => response.status() == 200 && matches_version(response.body_mut(), version),
+        Err(ureq::Error::StatusCode(404)) => false,
         Err(e) => {
             eprintln!("Warning: Could not check crates.io: {}", e);
             // On error, assume not published (safer than incorrectly skipping)

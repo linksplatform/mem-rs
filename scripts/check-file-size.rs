@@ -6,7 +6,7 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! walkdir = "2"
+//! walkdir = "3.1.1"
 //! ```
 
 use std::fs;
@@ -15,22 +15,6 @@ use std::process::exit;
 use walkdir::WalkDir;
 
 const MAX_LINES: usize = 1000;
-const FILE_EXTENSIONS: &[&str] = &[".rs"];
-const EXCLUDE_PATTERNS: &[&str] = &["target", ".git", "node_modules"];
-
-fn should_exclude(path: &Path) -> bool {
-    let path_str = path.to_string_lossy();
-    EXCLUDE_PATTERNS.iter().any(|pattern| path_str.contains(pattern))
-}
-
-fn has_valid_extension(path: &Path) -> bool {
-    if let Some(ext) = path.extension() {
-        let ext_with_dot = format!(".{}", ext.to_string_lossy());
-        FILE_EXTENSIONS.contains(&ext_with_dot.as_str())
-    } else {
-        false
-    }
-}
 
 fn count_lines(path: &Path) -> Result<usize, std::io::Error> {
     let content = fs::read_to_string(path)?;
@@ -50,16 +34,16 @@ fn main() {
 
     for entry in WalkDir::new(&cwd)
         .into_iter()
-        .filter_map(|e| e.ok())
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !matches!(entry.file_name().to_str(), Some("target" | ".git" | "node_modules"))
+        })
+        .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
     {
         let path = entry.path();
 
-        if should_exclude(path) {
-            continue;
-        }
-
-        if !has_valid_extension(path) {
+        if !path.extension().is_some_and(|ext| ext == "rs") {
             continue;
         }
 
